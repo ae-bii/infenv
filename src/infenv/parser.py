@@ -312,7 +312,7 @@ def _apply_goal_hints(goal: GoalRequest, objects: list[ObjectRequest]) -> None:
 
     if goal.type == GoalType.PICKUP:
         for obj in objects:
-            if obj.type == goal.target_type:
+            if obj.type == goal.target_type and obj.type in {"key", "can", "box"}:
                 obj.pickup = True
                 return
 

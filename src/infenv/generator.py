@@ -197,7 +197,7 @@ def _make_graph_rooms(width: int, height: int, num_rooms: int) -> list[RoomSpec]
         x = 1
         for index in range(num_rooms):
             rooms.append(RoomSpec(id=f"room_{index + 1}", rect=(x, 1, room_width, room_height)))
-            x += room_width + 1
+            x += room_width - 1
         return rooms
 
     cols = 2
@@ -208,8 +208,8 @@ def _make_graph_rooms(width: int, height: int, num_rooms: int) -> list[RoomSpec]
     for index in range(num_rooms):
         row = index // cols
         col = index % cols
-        x = 1 + col * (room_width + 1)
-        y = 1 + row * (room_height + 1)
+        x = 1 + col * (room_width - 1)
+        y = 1 + row * (room_height - 1)
         rooms.append(RoomSpec(id=f"room_{index + 1}", rect=(x, y, room_width, room_height)))
     return rooms
 
@@ -238,7 +238,7 @@ def _door_position_between(left: RoomSpec, right: RoomSpec) -> Position:
     left_x, left_y, left_w, left_h = left.rect
     right_x, right_y, _, right_h = right.rect
     shared_y = max(left_y, right_y) + min(left_h, right_h) // 2
-    return (left_x + left_w, shared_y)
+    return (left_x + left_w - 1, shared_y)
 
 
 def _room_floor_positions(rooms: list[RoomSpec]) -> RoomPlacement:

@@ -1,2 +1,68 @@
-def test_validator_placeholder() -> None:
-    assert True
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from infenv.cli import main
+from infenv.generator import generate_scene
+from infenv.parser import parse_prompt
+from infenv.schema import EntityType, GoalSpec, GoalType, ObjectSpec
+from infenv.validator import validate_scene
+
+
+def test_validate_scene_accepts_generated_scene() -> None:
+    request = parse_prompt(
+        "make a two-room warehouse with a red locked door, a red key in the first room, "
+        "and a can on a table in the second room. Goal: pick up the can.",
+        seed=4,
+    )
+
+    report = validate_scene(generate_scene(request))
+
+    assert report.valid is True
+    assert all(check.passed for check in report.checks)
+
+
+def test_validate_scene_rejects_illegal_overlap() -> None:
+    request = parse_prompt("make a warehouse with a box. Goal: pick up the box.", seed=1)
+    scene = generate_scene(request)
+    box = next(obj for obj in scene.objects if obj.type == "box")
+    wall = ObjectSpec(id="wall_extra", type=EntityType.WALL, position=box.position)
+    invalid_scene = scene.model_copy(update={"objects": [*scene.objects, wall]})
+
+    report = validate_scene(invalid_scene)
+
+    assert report.valid is False
+    assert next(check for check in report.checks if check.name == "Collision").passed is False
+
+
+def test_validate_scene_rejects_invalid_pickup_goal() -> None:
+    request = parse_prompt("make a warehouse with a table. Goal: pick up the table.", seed=1)
+    scene = generate_scene(request)
+    invalid_scene = scene.model_copy(
+        update={"goal": GoalSpec(type=GoalType.PICKUP, target="table_1")}
+    )
+
+    report = validate_scene(invalid_scene)
+
+    assert report.valid is False
+    objective_check = next(check for check in report.checks if check.name == "Objective")
+    assert objective_check.passed is False
+
+
+def test_validate_cli_prints_valid_report(tmp_path: Path, capsys) -> None:
+    request = parse_prompt(
+        "generate a maze with a blue key, a locked blue door, and a goal tile behind the door.",
+        seed=2,
+    )
+    scene = generate_scene(request)
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(scene.model_dump_json(indent=2), encoding="utf-8")
+
+    exit_code = main(["validate", str(spec_path)])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "VALID" in output
+    assert "Reachability: passed" in output
+    assert "Objective: passed" in output
