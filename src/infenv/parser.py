@@ -194,16 +194,21 @@ def _detect_doors(prompt: str) -> list[DoorRequest]:
 
 
 def _detect_objects(prompt: str) -> list[ObjectRequest]:
+    description_text = prompt.split("goal:", maxsplit=1)[0].strip()
     objects: list[ObjectRequest] = []
     object_types = ("key", "table", "can", "box", "goal", "switch", "cup")
     color_pattern = "|".join(color.value for color in Color)
 
     for object_type in object_types:
         pattern = rf"\b(?:(?P<color>{color_pattern})\s+)?{re.escape(object_type)}\b"
-        for match in re.finditer(pattern, prompt):
+        for match in re.finditer(pattern, description_text):
             normalized_type = OBJECT_ALIASES.get(object_type, object_type)
-            location_hint = _infer_location_hint(prompt, match.start())
-            on = "table" if normalized_type == "can" and "on a table" in prompt else None
+            location_hint = _infer_location_hint(description_text, match.start())
+            on = "table" if normalized_type == "can" and "on a table" in description_text else None
+            if on == "table":
+                table_hint = _latest_location_hint_for_type(objects, "table")
+                if table_hint is not None:
+                    location_hint = _as_location_hint(table_hint)
             pickup = normalized_type in {"key", "can", "box"}
             objects.append(
                 ObjectRequest(
@@ -215,7 +220,7 @@ def _detect_objects(prompt: str) -> list[ObjectRequest]:
                 )
             )
 
-    if "goal tile" in prompt and not any(obj.type == "goal" for obj in objects):
+    if "goal tile" in description_text and not any(obj.type == "goal" for obj in objects):
         objects.append(ObjectRequest(type="goal", location_hint=LocationHint.BEHIND_DOOR))
 
     return _dedupe_objects(objects)
@@ -269,15 +274,28 @@ def _detect_difficulty(prompt: str, num_rooms: int, locked_doors: list[DoorReque
 
 
 def _infer_location_hint(prompt: str, start_index: int) -> LocationHint:
-    window = prompt[max(0, start_index - 30) : min(len(prompt), start_index + 30)]
-    if "first room" in window:
-        return LocationHint.FIRST_ROOM
-    if "second room" in window:
-        return LocationHint.SECOND_ROOM
-    if "third room" in window:
-        return LocationHint.THIRD_ROOM
-    if "behind the door" in window or "behind door" in window:
-        return LocationHint.BEHIND_DOOR
+    nearby_phrases = {
+        "first room": LocationHint.FIRST_ROOM,
+        "second room": LocationHint.SECOND_ROOM,
+        "third room": LocationHint.THIRD_ROOM,
+        "behind the door": LocationHint.BEHIND_DOOR,
+        "behind door": LocationHint.BEHIND_DOOR,
+    }
+    closest_match: tuple[int, LocationHint] | None = None
+
+    for phrase, hint in nearby_phrases.items():
+        search_start = 0
+        while True:
+            index = prompt.find(phrase, search_start)
+            if index == -1:
+                break
+            distance = abs(index - start_index)
+            if closest_match is None or distance < closest_match[0]:
+                closest_match = (distance, hint)
+            search_start = index + 1
+
+    if closest_match is not None and closest_match[0] <= 80:
+        return closest_match[1]
     return LocationHint.ANY
 
 
@@ -365,6 +383,22 @@ def _parse_color(color: str | None) -> Color | None:
     if color is None:
         return None
     return Color(color)
+
+
+def _latest_location_hint_for_type(
+    objects: list[ObjectRequest],
+    object_type: str,
+) -> LocationHint | str | None:
+    for obj in reversed(objects):
+        if obj.type == object_type:
+            return obj.location_hint
+    return None
+
+
+def _as_location_hint(location_hint: LocationHint | str) -> LocationHint:
+    if isinstance(location_hint, LocationHint):
+        return location_hint
+    return LocationHint(location_hint)
 
 
 def _parse_number_token(token: str) -> int:
