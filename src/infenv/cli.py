@@ -9,6 +9,7 @@ from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.parser import parse_prompt
 from infenv.schema import SceneSpec
 from infenv.validator import validate_scene
+from infenv.world import Action, World
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,6 +27,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     validate_parser = subparsers.add_parser("validate", help="Validate a generated scene spec")
     validate_parser.add_argument("spec_path", type=Path, help="Path to a scene spec JSON file")
+
+    simulate_parser = subparsers.add_parser("simulate", help="Run a step-by-step world simulation")
+    simulate_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    simulate_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
+    simulate_parser.add_argument(
+        "--actions",
+        required=True,
+        help="Comma-separated action sequence, for example right,right,pickup,toggle",
+    )
 
     return parser
 
@@ -59,6 +69,26 @@ def main(argv: list[str] | None = None) -> int:
             for message in check.messages:
                 print(f"- {message}")
         return 0 if report.valid else 1
+
+    if args.command == "simulate":
+        request = parse_prompt(args.prompt, seed=args.seed)
+        scene = generate_scene(request)
+        world = World(scene)
+        actions = [
+            Action(action.strip().lower()) for action in args.actions.split(",") if action.strip()
+        ]
+
+        print("INITIAL")
+        print(world.render_ascii())
+        print(world.observe().model_dump_json(indent=2))
+
+        for index, action in enumerate(actions, start=1):
+            world.step(action)
+            print(f"STEP {index}: {action.value}")
+            print(world.render_ascii())
+            print(world.observe().model_dump_json(indent=2))
+
+        return 0
 
     parser.error(f"unsupported command: {args.command}")
     return 2
