@@ -98,7 +98,60 @@ class World:
             )
             for obj in self._initial_spec.objects
         }
+        self.base_walkable_positions = self._compute_base_walkable_positions()
         self._update_goal_status()
+
+    def clone(self) -> "World":
+        """Create a deep copy of the current runtime state."""
+        clone = object.__new__(World)
+        clone.spec = self.spec
+        clone._initial_spec = self._initial_spec
+        clone.agent_position = self.agent_position
+        clone.inventory = list(self.inventory)
+        clone.step_count = self.step_count
+        clone.done = self.done
+        clone.success = self.success
+        clone.event_log = list(self.event_log)
+        clone.last_event = self.last_event
+        clone.doors = {door_id: door.model_copy(deep=True) for door_id, door in self.doors.items()}
+        clone.objects = {
+            object_id: obj.model_copy(deep=True) for object_id, obj in self.objects.items()
+        }
+        clone.base_walkable_positions = set(self.base_walkable_positions)
+        return clone
+
+    def state_key(self) -> tuple[object, ...]:
+        """Return a hashable representation of the current runtime state."""
+        door_state = tuple(
+            sorted(
+                (
+                    door.id,
+                    door.position,
+                    door.locked,
+                    door.open,
+                )
+                for door in self.doors.values()
+            )
+        )
+        object_state = tuple(
+            sorted(
+                (
+                    obj.id,
+                    obj.position,
+                    obj.on,
+                    obj.carried,
+                )
+                for obj in self.objects.values()
+            )
+        )
+        return (
+            self.agent_position,
+            tuple(self.inventory),
+            door_state,
+            object_state,
+            self.done,
+            self.success,
+        )
 
     def step(self, action: Action) -> Observation:
         """Advance the world by one action."""
@@ -263,6 +316,9 @@ class World:
         return None
 
     def _is_blocked(self, position: Position, ignore_object_id: str | None = None) -> bool:
+        if position not in self.base_walkable_positions:
+            return True
+
         door = self._door_at(position)
         if door is not None and not door.open:
             return True
@@ -275,6 +331,30 @@ class World:
             if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}:
                 return True
         return False
+
+    def _compute_base_walkable_positions(self) -> set[Position]:
+        if any(obj.type == EntityType.WALL for obj in self.objects.values()):
+            blocked = {
+                obj.position
+                for obj in self.objects.values()
+                if obj.type == EntityType.WALL and not obj.carried
+            }
+            return {
+                (x, y)
+                for x in range(self.spec.width)
+                for y in range(self.spec.height)
+                if (x, y) not in blocked
+            }
+
+        walkable: set[Position] = set()
+        for room in self.spec.rooms:
+            x, y, width, height = room.rect
+            for py in range(y + 1, y + height - 1):
+                for px in range(x + 1, x + width - 1):
+                    walkable.add((px, py))
+        for door in self.spec.doors:
+            walkable.add(door.position)
+        return walkable
 
     def _door_at(self, position: Position) -> DoorRuntime | None:
         for door in self.doors.values():

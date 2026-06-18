@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from infenv.generator import generate_scene, write_scene_artifacts
+from infenv.agent import solve_scene
 from infenv.parser import parse_prompt
 from infenv.renderer import play_scene
 from infenv.schema import SceneSpec
@@ -43,6 +44,14 @@ def build_parser() -> argparse.ArgumentParser:
     play_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
     play_parser.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
     play_parser.add_argument("--max-frames", type=int, default=None, help=argparse.SUPPRESS)
+
+    solve_parser = subparsers.add_parser(
+        "solve", help="Solve a generated scene with the symbolic agent"
+    )
+    solve_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    solve_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
+    solve_parser.add_argument("--max-steps", type=int, default=500, help="Maximum search depth")
+    solve_parser.add_argument("--json", action="store_true", help="Print the solve result as JSON")
 
     return parser
 
@@ -107,6 +116,23 @@ def main(argv: list[str] | None = None) -> int:
             max_frames=args.max_frames,
         )
         return 0
+
+    if args.command == "solve":
+        request = parse_prompt(args.prompt, seed=args.seed)
+        scene = generate_scene(request)
+        result = solve_scene(scene, max_steps=args.max_steps)
+        if args.json:
+            print(result.model_dump_json(indent=2))
+        elif result.success:
+            print(f"SUCCESS in {result.steps} steps")
+            print("Events:")
+            for event in result.events:
+                print(f"- {event}")
+        else:
+            print("FAILURE")
+            if result.failure_reason is not None:
+                print(result.failure_reason)
+        return 0 if result.success else 1
 
     parser.error(f"unsupported command: {args.command}")
     return 2
