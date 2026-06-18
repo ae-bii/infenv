@@ -7,6 +7,7 @@ from pathlib import Path
 
 from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.parser import parse_prompt
+from infenv.renderer import play_scene
 from infenv.schema import SceneSpec
 from infenv.validator import validate_scene
 from infenv.world import Action, World
@@ -36,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Comma-separated action sequence, for example right,right,pickup,toggle",
     )
+
+    play_parser = subparsers.add_parser("play", help="Open a playable Pygame window")
+    play_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    play_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
+    play_parser.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
+    play_parser.add_argument("--max-frames", type=int, default=None, help=argparse.SUPPRESS)
 
     return parser
 
@@ -88,6 +95,17 @@ def main(argv: list[str] | None = None) -> int:
             print(world.render_ascii())
             print(world.observe().model_dump_json(indent=2))
 
+        return 0
+
+    if args.command == "play":
+        request = parse_prompt(args.prompt, seed=args.seed)
+        scene = generate_scene(request)
+        play_scene(
+            scene,
+            prompt=args.prompt,
+            headless=args.headless,
+            max_frames=args.max_frames,
+        )
         return 0
 
     parser.error(f"unsupported command: {args.command}")

@@ -1,1 +1,270 @@
 """Pygame rendering and playable mode."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+import pygame
+
+from infenv.schema import EntityType, SceneSpec
+from infenv.world import Action, World
+
+
+TILE = 32
+HUD_HEIGHT = 140
+BACKGROUND = (20, 22, 28)
+FLOOR = (205, 211, 219)
+WALL = (49, 56, 66)
+ROOM_BORDER = (109, 117, 129)
+TABLE = (139, 94, 60)
+CAN = (168, 173, 179)
+BOX = (171, 132, 82)
+GOAL = (99, 179, 124)
+SWITCH = (165, 101, 196)
+TEXT = (236, 239, 244)
+MUTED = (148, 163, 184)
+SUCCESS = (72, 187, 120)
+FAILURE = (220, 80, 80)
+
+
+@dataclass
+class PlaySessionResult:
+    """Summary of a play session."""
+
+    steps: int
+    success: bool
+    events: list[str]
+
+
+def play_scene(
+    spec: SceneSpec,
+    prompt: str,
+    *,
+    headless: bool = False,
+    max_frames: int | None = None,
+) -> PlaySessionResult:
+    """Run a playable Pygame session for a generated scene."""
+    if headless and "SDL_VIDEODRIVER" not in os.environ:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+
+    pygame.init()
+    pygame.font.init()
+
+    world = World(spec)
+    window_size = (spec.width * TILE, spec.height * TILE + HUD_HEIGHT)
+    screen = pygame.display.set_mode(window_size)
+    pygame.display.set_caption("infenv")
+    font = pygame.font.SysFont(None, 22)
+    small_font = pygame.font.SysFont(None, 18)
+    clock = pygame.time.Clock()
+
+    running = True
+    frames = 0
+
+    try:
+        while running:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        running = False
+                    elif event.key == pygame.K_r:
+                        world.reset()
+                    else:
+                        action = _action_from_key(event.key)
+                        if action is not None:
+                            world.step(action)
+
+            _draw_world(screen, world, prompt, font, small_font)
+            pygame.display.flip()
+            clock.tick(30)
+            frames += 1
+
+            if max_frames is not None and frames >= max_frames:
+                running = False
+    finally:
+        pygame.display.quit()
+        pygame.font.quit()
+        pygame.quit()
+
+    return PlaySessionResult(
+        steps=world.step_count,
+        success=world.success,
+        events=list(world.event_log),
+    )
+
+
+def _draw_world(
+    screen: pygame.Surface,
+    world: World,
+    prompt: str,
+    font: pygame.font.Font,
+    small_font: pygame.font.Font,
+) -> None:
+    screen.fill(BACKGROUND)
+    _draw_rooms(screen, world.spec)
+    _draw_doors(screen, world)
+    _draw_objects(screen, world)
+    _draw_agent(screen, world)
+    _draw_hud(screen, world, prompt, font, small_font)
+
+
+def _draw_rooms(screen: pygame.Surface, spec: SceneSpec) -> None:
+    for room in spec.rooms:
+        x, y, width, height = room.rect
+        rect = pygame.Rect(x * TILE, y * TILE, width * TILE, height * TILE)
+        pygame.draw.rect(screen, FLOOR, rect)
+        pygame.draw.rect(screen, ROOM_BORDER, rect, width=2)
+
+        for py in range(y, y + height):
+            _draw_tile_outline(screen, (x, py))
+            _draw_tile_outline(screen, (x + width - 1, py))
+        for px in range(x, x + width):
+            _draw_tile_outline(screen, (px, y))
+            _draw_tile_outline(screen, (px, y + height - 1))
+
+
+def _draw_tile_outline(screen: pygame.Surface, position: tuple[int, int]) -> None:
+    rect = pygame.Rect(position[0] * TILE, position[1] * TILE, TILE, TILE)
+    pygame.draw.rect(screen, WALL, rect)
+
+
+def _draw_doors(screen: pygame.Surface, world: World) -> None:
+    for door in world.doors.values():
+        rect = pygame.Rect(door.position[0] * TILE, door.position[1] * TILE, TILE, TILE)
+        color = _color_for_named_value(door.color, fallback=(150, 150, 160))
+        inset = rect.inflate(-8, -8) if door.open else rect.inflate(-2, -2)
+        pygame.draw.rect(screen, color, inset)
+        if door.locked:
+            pygame.draw.rect(screen, (255, 255, 255), inset, width=2)
+
+
+def _draw_objects(screen: pygame.Surface, world: World) -> None:
+    for obj in world.objects.values():
+        if obj.carried:
+            continue
+
+        x, y = obj.position
+        rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
+        center = rect.center
+
+        if obj.type == EntityType.WALL:
+            pygame.draw.rect(screen, WALL, rect)
+        elif obj.type == EntityType.TABLE:
+            pygame.draw.rect(screen, TABLE, rect.inflate(-6, -10), border_radius=4)
+        elif obj.type == EntityType.CAN:
+            pygame.draw.circle(screen, CAN, center, TILE // 5)
+        elif obj.type == EntityType.BOX:
+            pygame.draw.rect(screen, BOX, rect.inflate(-10, -10), border_radius=4)
+        elif obj.type == EntityType.KEY:
+            color = _color_for_named_value(obj.color, fallback=(238, 214, 64))
+            pygame.draw.circle(screen, color, (center[0] - 4, center[1]), 5, width=2)
+            pygame.draw.line(screen, color, (center[0], center[1]), (center[0] + 10, center[1]), 3)
+            pygame.draw.line(
+                screen,
+                color,
+                (center[0] + 6, center[1]),
+                (center[0] + 6, center[1] + 6),
+                2,
+            )
+        elif obj.type == EntityType.GOAL:
+            pygame.draw.rect(screen, GOAL, rect.inflate(-6, -6), width=3, border_radius=4)
+        elif obj.type == EntityType.SWITCH:
+            pygame.draw.rect(screen, SWITCH, rect.inflate(-12, -12), border_radius=6)
+
+
+def _draw_agent(screen: pygame.Surface, world: World) -> None:
+    center = (
+        world.agent_position[0] * TILE + TILE // 2,
+        world.agent_position[1] * TILE + TILE // 2,
+    )
+    pygame.draw.circle(screen, (247, 250, 252), center, TILE // 3)
+    pygame.draw.circle(screen, (17, 24, 39), center, TILE // 3, width=2)
+
+
+def _draw_hud(
+    screen: pygame.Surface,
+    world: World,
+    prompt: str,
+    font: pygame.font.Font,
+    small_font: pygame.font.Font,
+) -> None:
+    hud_top = world.spec.height * TILE
+    hud_rect = pygame.Rect(0, hud_top, world.spec.width * TILE, HUD_HEIGHT)
+    pygame.draw.rect(screen, (15, 18, 24), hud_rect)
+    pygame.draw.line(screen, (40, 46, 56), (0, hud_top), (hud_rect.width, hud_top), 1)
+
+    goal_text = _goal_label(world.spec.goal)
+    inventory_text = ", ".join(world.inventory) if world.inventory else "empty"
+    status_text = "SUCCESS" if world.success else ("RUNNING" if not world.done else "DONE")
+    status_color = SUCCESS if world.success else MUTED
+    if world.done and not world.success:
+        status_color = FAILURE
+
+    lines = [
+        (font, TEXT, _truncate(prompt, 88), 12),
+        (small_font, MUTED, f"Goal: {goal_text}", 40),
+        (small_font, MUTED, f"Inventory: {inventory_text}", 62),
+        (small_font, MUTED, f"Step count: {world.step_count}", 84),
+        (small_font, MUTED, f"Last event: {world.last_event or 'none'}", 106),
+    ]
+    for current_font, color, label, y in lines:
+        screen.blit(current_font.render(label, True, color), (12, hud_top + y))
+
+    right_lines = [
+        (font, status_color, status_text, 12),
+        (
+            small_font,
+            MUTED,
+            "WASD/Arrows move  E toggle  Space pickup  Q drop  R reset  Esc quit",
+            44,
+        ),
+    ]
+    for current_font, color, label, y in right_lines:
+        surface = current_font.render(label, True, color)
+        screen.blit(surface, (hud_rect.width - surface.get_width() - 12, hud_top + y))
+
+
+def _action_from_key(key: int) -> Action | None:
+    bindings = {
+        pygame.K_w: Action.UP,
+        pygame.K_UP: Action.UP,
+        pygame.K_s: Action.DOWN,
+        pygame.K_DOWN: Action.DOWN,
+        pygame.K_a: Action.LEFT,
+        pygame.K_LEFT: Action.LEFT,
+        pygame.K_d: Action.RIGHT,
+        pygame.K_RIGHT: Action.RIGHT,
+        pygame.K_SPACE: Action.PICKUP,
+        pygame.K_q: Action.DROP,
+        pygame.K_e: Action.TOGGLE,
+    }
+    return bindings.get(key)
+
+
+def _goal_label(goal) -> str:
+    if goal.type == "goto_position":
+        return f"{goal.type} -> {goal.position}"
+    if goal.required_item is not None:
+        return f"{goal.type} -> {goal.required_item} to {goal.target}"
+    return f"{goal.type} -> {goal.target}"
+
+
+def _truncate(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _color_for_named_value(
+    name: str | None, fallback: tuple[int, int, int]
+) -> tuple[int, int, int]:
+    if name == "red":
+        return (211, 78, 78)
+    if name == "blue":
+        return (70, 114, 211)
+    if name == "green":
+        return (66, 168, 102)
+    if name == "yellow":
+        return (232, 196, 62)
+    return fallback
