@@ -1,2 +1,14 @@
-- prompt: "make a two-room warehouse with a red locked door and a red key"
-  seed: 0
+- name: two_room_key_can
+  prompt: "make a two-room warehouse with a red locked door, a red key in the first room, and a can on a table in the second room. Goal: pick up the can."
+
+- name: blue_maze_goal
+  prompt: "generate a maze with a blue key, a locked blue door, and a goal tile behind the door."
+
+- name: three_room_lab
+  prompt: "create a three-room lab with a green key, a locked green door, and a box behind the door. Goal: pick up the box."
+
+- name: apartment_cup
+  prompt: "make a small apartment with a cup on a table. Goal: pick up the cup."
+
+- name: warehouse_place_box
+  prompt: "make a warehouse with a box and a yellow goal zone. Goal: place the box on the goal zone."

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from infenv.batch import render_summary_table, run_batch
 from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.agent import solve_scene
 from infenv.parser import parse_prompt
@@ -52,6 +53,15 @@ def build_parser() -> argparse.ArgumentParser:
     solve_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
     solve_parser.add_argument("--max-steps", type=int, default=500, help="Maximum search depth")
     solve_parser.add_argument("--json", action="store_true", help="Print the solve result as JSON")
+
+    batch_parser = subparsers.add_parser("batch", help="Run prompt/seed batch evaluation")
+    batch_parser.add_argument(
+        "--prompts", type=Path, required=True, help="Path to YAML prompt list"
+    )
+    batch_parser.add_argument("--seeds", type=int, nargs="+", required=True, help="Seed list")
+    batch_parser.add_argument(
+        "--save-dir", type=Path, default=None, help="Optional output directory"
+    )
 
     return parser
 
@@ -134,6 +144,11 @@ def main(argv: list[str] | None = None) -> int:
             if result.failure_reason is not None:
                 print(result.failure_reason)
         return 0 if result.success else 1
+
+    if args.command == "batch":
+        result = run_batch(args.prompts, args.seeds, save_dir=args.save_dir)
+        print(render_summary_table(result))
+        return 0
 
     parser.error(f"unsupported command: {args.command}")
     return 2
