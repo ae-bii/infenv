@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from infenv.actions import to_world_action
 from infenv.generator import write_scene_artifacts
 from infenv.renderer import play_scene
 from infenv.schema import SceneSpec
 from infenv.verifier import verify
-from infenv.world import Action, World
+from infenv.world import World
 
 
 class InfEnv:
@@ -111,10 +112,5 @@ class InfEnv:
             "verifier": verification.model_dump(),
         }
 
-    def _normalize_action(self, action) -> Action:
-        if isinstance(action, Action):
-            return action
-        if isinstance(action, str):
-            return Action(action.lower())
-        msg = f"unsupported action type: {type(action)!r}"
-        raise TypeError(msg)
+    def _normalize_action(self, action):
+        return to_world_action(action)
