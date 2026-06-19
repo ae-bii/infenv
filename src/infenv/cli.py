@@ -124,6 +124,37 @@ def build_parser() -> argparse.ArgumentParser:
     )
     batch_parser.add_argument("--seeds", type=int, nargs="+", required=True, help="Seed list")
     batch_parser.add_argument(
+        "--policy",
+        default=None,
+        choices=["random", "scripted", "llm", "vision_stub", "vision_policy_stub"],
+        help="Optional policy to evaluate",
+    )
+    batch_parser.add_argument(
+        "--obs-mode",
+        default="symbolic",
+        choices=["symbolic", "local_symbolic", "grid", "rgb", "multimodal"],
+        help="Observation mode for policy runs",
+    )
+    batch_parser.add_argument("--obs-radius", type=int, default=5, help="Local obs radius")
+    batch_parser.add_argument(
+        "--reward-mode",
+        default="sparse",
+        choices=["sparse", "dense", "event"],
+        help="Reward mode for policy runs",
+    )
+    batch_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
+    batch_parser.add_argument(
+        "--llm-provider",
+        default="mock",
+        help="LLM provider for llm policy",
+    )
+    batch_parser.add_argument("--model", default="gpt-5.5", help="LLM model name")
+    batch_parser.add_argument(
+        "--save-frames",
+        action="store_true",
+        help="Save rendered policy frames",
+    )
+    batch_parser.add_argument(
         "--save-dir", type=Path, default=None, help="Optional output directory"
     )
 
@@ -300,7 +331,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.success else 1
 
     if args.command == "batch":
-        result = run_batch(args.prompts, args.seeds, save_dir=args.save_dir)
+        result = run_batch(
+            args.prompts,
+            args.seeds,
+            save_dir=args.save_dir,
+            policy_name=args.policy,
+            obs_mode=args.obs_mode,
+            obs_radius=args.obs_radius,
+            reward_mode=args.reward_mode,
+            max_steps=args.max_steps,
+            llm_provider=args.llm_provider,
+            model=args.model,
+            save_frames=args.save_frames,
+        )
         print(render_summary_table(result))
         return 0
 
