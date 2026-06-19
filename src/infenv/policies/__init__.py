@@ -2,5 +2,6 @@
 
 from infenv.policies.base import Policy
 from infenv.policies.random_policy import RandomPolicy
+from infenv.policies.scripted_policy import ScriptedPolicy
 
-__all__ = ["Policy", "RandomPolicy"]
+__all__ = ["Policy", "RandomPolicy", "ScriptedPolicy"]
