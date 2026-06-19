@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from infenv.cli import main
 from infenv.env import InfEnv
 from infenv.generator import generate_scene
@@ -26,6 +28,30 @@ def test_infenv_reset_and_step_match_gymnasium_shape() -> None:
     assert truncated is False
     assert info["step_count"] == 0
     assert step_info["step_count"] == 1
+
+
+def test_infenv_supports_grid_rgb_and_multimodal_observations() -> None:
+    scene = generate_scene(
+        parse_prompt(
+            "generate a maze with a blue key, a locked blue door, and a goal tile behind the door.",
+            seed=2,
+        )
+    )
+
+    grid_env = InfEnv(scene, obs_mode="grid")
+    grid_obs, _ = grid_env.reset()
+    rgb_env = InfEnv(scene, obs_mode="rgb")
+    rgb_obs, _ = rgb_env.reset()
+    multimodal_env = InfEnv(scene, obs_mode="multimodal")
+    multimodal_obs, _ = multimodal_env.reset()
+
+    assert grid_obs.shape[0] == scene.height
+    assert grid_obs.shape[1] == scene.width
+    assert isinstance(rgb_obs, np.ndarray)
+    assert rgb_obs.shape[2] == 3
+    assert "goal_text" in multimodal_obs
+    assert "rgb" in multimodal_obs
+    assert "symbolic" in multimodal_obs
 
 
 def test_run_cli_random_policy_terminates_cleanly(capsys) -> None:

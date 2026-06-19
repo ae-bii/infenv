@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 
 import pygame
+import numpy as np
 
 from infenv.schema import EntityType, SceneSpec
 from infenv.world import Action, World
@@ -94,6 +95,21 @@ def play_scene(
         success=world.success,
         events=list(world.event_log),
     )
+
+
+def render_frame(world: World, prompt: str) -> np.ndarray:
+    """Render the current world state to an RGB array."""
+    pygame.init()
+    pygame.font.init()
+    try:
+        surface = pygame.Surface((world.spec.width * TILE, world.spec.height * TILE + HUD_HEIGHT))
+        font = pygame.font.SysFont(None, 22)
+        small_font = pygame.font.SysFont(None, 18)
+        _draw_world(surface, world, prompt, font, small_font)
+        return np.transpose(pygame.surfarray.array3d(surface), (1, 0, 2))
+    finally:
+        pygame.font.quit()
+        pygame.quit()
 
 
 def _draw_world(

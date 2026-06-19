@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from infenv.actions import to_world_action
+from infenv.actions import to_world_action
 from infenv.generator import write_scene_artifacts
+from infenv.observations import make_observation
 from infenv.renderer import play_scene
 from infenv.schema import SceneSpec
 from infenv.verifier import verify
@@ -21,11 +23,13 @@ class InfEnv:
         obs_mode: str = "symbolic",
         reward_mode: str = "sparse",
         max_steps: int = 500,
+        obs_radius: int = 5,
     ):
         self.scene_spec = SceneSpec.model_validate(scene_spec.model_dump())
         self.obs_mode = obs_mode
         self.reward_mode = reward_mode
         self.max_steps = max_steps
+        self.obs_radius = obs_radius
         self.world = World(self.scene_spec)
 
     def reset(self, seed: int | None = None):
@@ -59,9 +63,7 @@ class InfEnv:
         if mode == "ansi":
             return self.world.render_ascii()
         if mode == "rgb_array":
-            output_dir = Path("outputs/latest")
-            _, preview_path = write_scene_artifacts(self.world.spec, output_dir)
-            return str(preview_path)
+            return make_observation(self.world, self.scene_spec, "rgb", obs_radius=self.obs_radius)
         if mode == "human":
             session = play_scene(
                 self.world.spec,
@@ -78,19 +80,12 @@ class InfEnv:
         return None
 
     def _observation(self):
-        observation = self.world.observe()
-        if self.obs_mode == "symbolic":
-            return observation.symbolic
-        if self.obs_mode == "grid":
-            return observation.grid
-        if self.obs_mode == "multimodal":
-            return {
-                "goal_text": f"{self.scene_spec.goal.type}:{self.scene_spec.goal.target}",
-                "symbolic": observation.symbolic,
-                "grid": observation.grid,
-            }
-        msg = f"unsupported observation mode: {self.obs_mode}"
-        raise ValueError(msg)
+        return make_observation(
+            self.world,
+            self.scene_spec,
+            self.obs_mode,
+            obs_radius=self.obs_radius,
+        )
 
     def _reward(self, terminated: bool) -> float:
         if self.reward_mode == "sparse":
@@ -105,6 +100,7 @@ class InfEnv:
         return {
             "events": list(self.world.event_log),
             "inventory": list(self.world.inventory),
+            "agent_position": self.world.agent_position,
             "success": self.world.success,
             "step_count": self.world.step_count,
             "terminated": terminated,

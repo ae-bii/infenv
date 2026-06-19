@@ -102,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
     run_parser.add_argument("--policy", default="random", help="Policy name to run")
     run_parser.add_argument("--obs-mode", default="symbolic", help="Observation mode")
+    run_parser.add_argument("--obs-radius", type=int, default=5, help="Local observation radius")
     run_parser.add_argument("--reward-mode", default="sparse", help="Reward mode")
     run_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
 
@@ -225,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
             obs_mode=args.obs_mode,
             reward_mode=args.reward_mode,
             max_steps=args.max_steps,
+            obs_radius=args.obs_radius,
         )
         observation, info = env.reset(seed=args.seed)
         terminated = False
