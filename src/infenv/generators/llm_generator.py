@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import os
+import re
 from contextlib import contextmanager
+from typing import Any
 
 from infenv.generator import generate_scene
 from infenv.generators.deterministic import DeterministicSceneGenerator
@@ -22,6 +26,8 @@ Requirements:
 - Keep the agent on a valid floor tile.
 - Keep required keys reachable before locked doors.
 - Place objects on valid positions.
+- Use exact object and door ids in goal.target and goal.required_item.
+- Do not use bare type names like key or goal when an id is available.
 - Do not add commentary or markdown."""
 
 
@@ -98,7 +104,9 @@ class LLMSpecSceneGenerator:
             return self._fallback(prompt, repair_context=repair_context)
 
         response_text = self._query_llm(self._compose_prompt(prompt, repair_context))
-        return SceneSpec.model_validate_json(response_text)
+        payload = json.loads(response_text)
+        normalized_payload = _normalize_scene_spec_payload(payload)
+        return SceneSpec.model_validate(normalized_payload)
 
     def _compose_prompt(self, prompt: str, repair_context: str | None) -> str:
         parts = [
@@ -142,3 +150,168 @@ class LLMSpecSceneGenerator:
 
         msg = "openai responses API did not return text content"
         raise ValueError(msg)
+
+
+def _normalize_scene_spec_payload(payload: Any) -> Any:
+    if not isinstance(payload, dict):
+        return payload
+
+    normalized = copy.deepcopy(payload)
+    goal = normalized.get("goal")
+    objects = normalized.get("objects", [])
+    doors = normalized.get("doors", [])
+
+    if not isinstance(goal, dict):
+        return normalized
+
+    target = goal.get("target")
+    if isinstance(target, str):
+        resolved_target = _resolve_goal_target(
+            target,
+            str(goal.get("type") or "").strip().lower(),
+            objects,
+            doors,
+        )
+        if resolved_target is not None:
+            goal["target"] = resolved_target
+
+    required_item = goal.get("required_item")
+    if isinstance(required_item, str):
+        resolved_required_item = _resolve_object_reference(required_item, objects)
+        if resolved_required_item is not None:
+            goal["required_item"] = resolved_required_item
+
+    return normalized
+
+
+def _resolve_goal_target(
+    target: str,
+    goal_type: str,
+    objects: list[dict[str, Any]],
+    doors: list[dict[str, Any]],
+) -> str | None:
+    normalized_target = _normalize_reference_text(target)
+    if _reference_is_known(target, objects, doors):
+        return target
+
+    color = _extract_color(normalized_target)
+    if goal_type in {"reach_goal", "place_object"}:
+        return _first_object_id(objects, "goal", color=color)
+
+    if goal_type == "unlock_door":
+        return _first_door_id(doors, color=color)
+
+    resolved_object = _resolve_object_reference(target, objects)
+    if resolved_object is not None:
+        return resolved_object
+
+    if color is not None:
+        return _first_object_id_by_color(objects, color)
+
+    if "door" in normalized_target:
+        return _first_door_id(doors)
+
+    return None
+
+
+def _resolve_object_reference(target: str, objects: list[dict[str, Any]]) -> str | None:
+    if _reference_is_known(target, objects, []):
+        return target
+
+    normalized_target = _normalize_reference_text(target)
+    color = _extract_color(normalized_target)
+    object_type = _infer_object_type(normalized_target)
+    if object_type is not None:
+        resolved = _first_object_id(objects, object_type, color=color)
+        if resolved is not None:
+            return resolved
+
+    if color is not None:
+        return _first_object_id_by_color(objects, color)
+
+    return None
+
+
+def _reference_is_known(
+    reference: str,
+    objects: list[dict[str, Any]],
+    doors: list[dict[str, Any]],
+) -> bool:
+    known_ids = {
+        candidate["id"]
+        for candidate in objects
+        if isinstance(candidate, dict) and isinstance(candidate.get("id"), str)
+    }
+    known_ids.update(
+        candidate["id"]
+        for candidate in doors
+        if isinstance(candidate, dict) and isinstance(candidate.get("id"), str)
+    )
+    return reference in known_ids
+
+
+def _first_object_id(
+    objects: list[dict[str, Any]],
+    object_type: str,
+    *,
+    color: str | None = None,
+) -> str | None:
+    for candidate in objects:
+        if not isinstance(candidate, dict):
+            continue
+        if str(candidate.get("type")) != object_type:
+            continue
+        if color is not None and str(candidate.get("color")) != color:
+            continue
+        candidate_id = candidate.get("id")
+        if isinstance(candidate_id, str):
+            return candidate_id
+    return None
+
+
+def _first_object_id_by_color(objects: list[dict[str, Any]], color: str) -> str | None:
+    for candidate in objects:
+        if not isinstance(candidate, dict):
+            continue
+        if str(candidate.get("color")) != color:
+            continue
+        candidate_id = candidate.get("id")
+        if isinstance(candidate_id, str):
+            return candidate_id
+    return None
+
+
+def _first_door_id(
+    doors: list[dict[str, Any]],
+    *,
+    color: str | None = None,
+) -> str | None:
+    for candidate in doors:
+        if not isinstance(candidate, dict):
+            continue
+        if color is not None and str(candidate.get("color")) != color:
+            continue
+        candidate_id = candidate.get("id")
+        if isinstance(candidate_id, str):
+            return candidate_id
+    return None
+
+
+def _infer_object_type(reference: str) -> str | None:
+    for object_type in ("goal", "key", "can", "box", "switch", "table"):
+        if re.search(rf"\b{re.escape(object_type)}\b", reference):
+            return object_type
+    if re.search(r"\bcup\b", reference):
+        return "can"
+    return None
+
+
+def _extract_color(reference: str) -> str | None:
+    for color in ("red", "blue", "green", "yellow"):
+        if re.search(rf"\b{color}\b", reference):
+            return color
+    return None
+
+
+def _normalize_reference_text(reference: str) -> str:
+    return re.sub(r"\s+", " ", reference.replace("_", " ").replace("-", " ").strip().lower())

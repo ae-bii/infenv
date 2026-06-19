@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Protocol
 
-from infenv.schema import EntityType, ObjectSpec, SceneSpec
+from infenv.schema import EntityType, GoalType, ObjectSpec, SceneSpec
 from infenv.validator import ValidationCheck
 from infenv.validator import ValidationReport
 
@@ -165,7 +165,11 @@ def _repair_scene_spec(spec: SceneSpec, report: ValidationReport) -> SceneSpec:
 
     for check in report.checks:
         for message in check.messages:
-            if match := re.search(r"missing key for locked door (\S+)", message):
+            if match := re.search(r"goal references unknown target: ([^\[]+)", message):
+                _repair_goal_target(repaired, match.group(1).strip())
+            elif match := re.search(r"goal references unknown required item: ([^\[]+)", message):
+                _repair_goal_required_item(repaired, match.group(1).strip())
+            elif match := re.search(r"missing key for locked door (\S+)", message):
                 _rehome_matching_key(repaired, match.group(1))
             elif match := re.search(r"key (\S+) is not reachable before door (\S+)", message):
                 _move_object_to_free_position(repaired, match.group(1))
@@ -183,6 +187,125 @@ def _repair_scene_spec(spec: SceneSpec, report: ValidationReport) -> SceneSpec:
                 repaired.goal.position = _first_free_position(repaired)
 
     return repaired
+
+
+def _repair_goal_target(spec: SceneSpec, target_text: str) -> None:
+    normalized_target = _normalize_reference_text(target_text)
+    goal_type = str(spec.goal.type).strip().lower()
+    color = _extract_color(normalized_target)
+
+    if goal_type in {GoalType.REACH_GOAL.value, GoalType.PLACE_OBJECT.value}:
+        goal_object = _first_object_id(spec, EntityType.GOAL.value, color=color)
+        if goal_object is not None:
+            spec.goal.target = goal_object
+            return
+
+    if goal_type == GoalType.UNLOCK_DOOR.value:
+        door_id = _first_door_id(spec, color=color)
+        if door_id is not None:
+            spec.goal.target = door_id
+            return
+
+    object_type = _infer_object_type(normalized_target)
+    if object_type is not None:
+        object_id = _first_object_id(spec, object_type, color=color)
+        if object_id is not None:
+            spec.goal.target = object_id
+            return
+
+    if color is not None and goal_type not in {
+        GoalType.REACH_GOAL.value,
+        GoalType.PLACE_OBJECT.value,
+    }:
+        object_id = _first_object_id_by_color(spec, color)
+        if object_id is not None:
+            spec.goal.target = object_id
+            return
+
+    if "door" in normalized_target:
+        door_id = _first_door_id(spec)
+        if door_id is not None:
+            spec.goal.target = door_id
+
+
+def _repair_goal_required_item(spec: SceneSpec, item_text: str) -> None:
+    resolved_item = _resolve_object_reference(spec, item_text)
+    if resolved_item is not None:
+        spec.goal.required_item = resolved_item
+
+
+def _resolve_object_reference(spec: SceneSpec, reference: str) -> str | None:
+    if _reference_is_known(spec, reference):
+        return reference
+
+    normalized_reference = _normalize_reference_text(reference)
+    color = _extract_color(normalized_reference)
+    object_type = _infer_object_type(normalized_reference)
+    if object_type is not None:
+        resolved = _first_object_id(spec, object_type, color=color)
+        if resolved is not None:
+            return resolved
+
+    if color is not None:
+        return _first_object_id_by_color(spec, color)
+
+    return None
+
+
+def _reference_is_known(spec: SceneSpec, reference: str) -> bool:
+    known_ids = {obj.id for obj in spec.objects} | {door.id for door in spec.doors}
+    return reference in known_ids
+
+
+def _first_object_id(
+    spec: SceneSpec,
+    object_type: str,
+    *,
+    color: str | None = None,
+) -> str | None:
+    for candidate in spec.objects:
+        if str(candidate.type) != object_type:
+            continue
+        if color is not None and str(candidate.color) != color:
+            continue
+        return candidate.id
+    return None
+
+
+def _first_object_id_by_color(spec: SceneSpec, color: str) -> str | None:
+    for candidate in spec.objects:
+        if str(candidate.color) != color:
+            continue
+        return candidate.id
+    return None
+
+
+def _first_door_id(spec: SceneSpec, *, color: str | None = None) -> str | None:
+    for candidate in spec.doors:
+        if color is not None and str(candidate.color) != color:
+            continue
+        return candidate.id
+    return None
+
+
+def _infer_object_type(reference: str) -> str | None:
+    for object_type in ("goal", "key", "can", "box", "switch", "table"):
+        if re.search(rf"\b{re.escape(object_type)}\b", reference):
+            return object_type
+    if re.search(r"\bcup\b", reference):
+        return "can"
+    return None
+
+
+def _extract_color(reference: str) -> str | None:
+    for color in ("red", "blue", "green", "yellow"):
+        if re.search(rf"\b{color}\b", reference):
+            return color
+    return None
+
+
+def _normalize_reference_text(reference: str) -> str:
+    return re.sub(r"\s+", " ", reference.replace("_", " ").replace("-", " ").strip().lower())
 
 
 def _rehome_matching_key(spec: SceneSpec, door_id: str) -> None:

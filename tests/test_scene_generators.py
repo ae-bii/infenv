@@ -69,14 +69,17 @@ def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
     monkeypatch.setenv("OPENAI_TIMEOUT_SECONDS", "12.5")
 
-    expected = generate_scene(parse_prompt_deterministic(PROMPT, seed=2))
+    prompt = "generate a maze with a blue key, a locked blue door, and a goal tile behind the door."
+    expected = generate_scene(parse_prompt_deterministic(prompt, seed=2))
+    raw_payload = expected.model_dump()
+    raw_payload["goal"]["target"] = "goal"
     captured: dict[str, str] = {}
     create_kwargs: dict[str, object] = {}
 
     class FakeResponses:
         def create(self, **kwargs):  # noqa: ANN003
             create_kwargs.update(kwargs)
-            return SimpleNamespace(output_text=expected.model_dump_json())
+            return SimpleNamespace(output_text=json.dumps(raw_payload))
 
     class FakeOpenAI:
         def __init__(self, **kwargs):
@@ -88,12 +91,12 @@ def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "openai", fake_module)
 
     generator = LLMSpecSceneGenerator(provider="openai", seed=2)
-    scene = generator(PROMPT)
+    scene = generator(prompt)
 
     assert scene.model_dump() == expected.model_dump()
     assert captured["base_url"] == "https://example.com/v1"
     assert create_kwargs["instructions"] == LLM_SPEC_SYSTEM_PROMPT
-    assert create_kwargs["input"] == f"Seed: 2\n\nUser prompt:\n{PROMPT}"
+    assert create_kwargs["input"] == f"Seed: 2\n\nUser prompt:\n{prompt}"
     assert create_kwargs["timeout"] == 12.5
 
 
