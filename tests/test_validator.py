@@ -36,6 +36,25 @@ def test_validate_scene_rejects_illegal_overlap() -> None:
     assert next(check for check in report.checks if check.name == "Collision").passed is False
 
 
+def test_validate_scene_rejects_missing_key_for_locked_door() -> None:
+    request = parse_prompt(
+        "make a two-room warehouse with a red locked door, a red key in the first room, "
+        "and a can on a table in the second room. Goal: pick up the can.",
+        seed=4,
+    )
+    scene = generate_scene(request)
+    invalid_scene = scene.model_copy(
+        update={"objects": [obj for obj in scene.objects if obj.type != "key"]}
+    )
+
+    report = validate_scene(invalid_scene)
+    reachability_check = next(check for check in report.checks if check.name == "Reachability")
+
+    assert report.valid is False
+    assert reachability_check.passed is False
+    assert any("missing key" in message for message in reachability_check.messages)
+
+
 def test_validate_scene_rejects_invalid_pickup_goal() -> None:
     request = parse_prompt("make a warehouse with a table. Goal: pick up the table.", seed=1)
     scene = generate_scene(request)
@@ -48,6 +67,28 @@ def test_validate_scene_rejects_invalid_pickup_goal() -> None:
     assert report.valid is False
     objective_check = next(check for check in report.checks if check.name == "Objective")
     assert objective_check.passed is False
+
+
+def test_validate_scene_rejects_unreachable_goal() -> None:
+    request = parse_prompt(
+        "generate a maze with a blue key, a locked blue door, and a goal tile behind the door.",
+        seed=2,
+    )
+    scene = generate_scene(request)
+    goal = next(obj for obj in scene.objects if obj.type == EntityType.GOAL)
+    unreachable_goal = goal.model_copy(update={"position": (0, 0)})
+    invalid_scene = scene.model_copy(
+        update={
+            "objects": [unreachable_goal if obj.id == goal.id else obj for obj in scene.objects]
+        }
+    )
+
+    report = validate_scene(invalid_scene)
+    reachability_check = next(check for check in report.checks if check.name == "Reachability")
+
+    assert report.valid is False
+    assert reachability_check.passed is False
+    assert any("not reachable" in message for message in reachability_check.messages)
 
 
 def test_validate_cli_prints_valid_report(tmp_path: Path, capsys) -> None:
