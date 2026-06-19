@@ -50,6 +50,22 @@ def test_parse_prompt_handles_goal_tile_at_end_of_maze_prompt() -> None:
     assert any(obj.type == "goal" for obj in request.objects)
 
 
+def test_parse_prompt_handles_plural_maze_doors_and_keys() -> None:
+    request = parse_prompt(
+        "make a maze. there should be three doors and three keys with 3 different colors "
+        "respectively. goal tile is at the end of the maze"
+    )
+
+    assert request.family == "maze"
+    assert [door.color for door in request.locked_doors] == ["red", "blue", "green"]
+    assert [obj.color for obj in request.objects if obj.type == "key"] == [
+        "red",
+        "blue",
+        "green",
+    ]
+    assert request.goal.type == "reach_goal"
+
+
 def test_parse_prompt_defaults_ambiguous_pickup_prompt_sensibly() -> None:
     request = parse_prompt(
         "make a small apartment where the agent must pick up a cup from a table."

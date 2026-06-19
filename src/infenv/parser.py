@@ -36,6 +36,8 @@ OBJECT_ALIASES = {
     "goal zone": "goal",
 }
 
+DEFAULT_MAZE_COLORS = tuple(color.value for color in Color)
+
 LLM_PARSE_SYSTEM_PROMPT = """You translate user environment commands into a constrained JSON scene request.
 Do not invent unsupported mechanics.
 Valid families: rooms, maze, warehouse.
@@ -242,6 +244,9 @@ def parse_prompt_deterministic(prompt: str, seed: int = 0) -> SceneRequest:
     theme = _detect_theme(normalized, family)
     locked_doors = _detect_doors(normalized)
     objects = _detect_objects(normalized)
+    maze_doors, maze_keys = _detect_maze_door_key_series(normalized, family)
+    locked_doors = _dedupe_doors([*locked_doors, *maze_doors])
+    objects = _dedupe_objects([*objects, *maze_keys])
     goal = _detect_goal(normalized)
     difficulty = _detect_difficulty(normalized, num_rooms, locked_doors)
 
@@ -438,6 +443,55 @@ def _detect_objects(prompt: str) -> list[ObjectRequest]:
         objects.append(ObjectRequest(type="goal", location_hint=LocationHint.BEHIND_DOOR))
 
     return _dedupe_objects(objects)
+
+
+def _detect_maze_door_key_series(
+    prompt: str,
+    family: Family,
+) -> tuple[list[DoorRequest], list[ObjectRequest]]:
+    if family != Family.MAZE:
+        return [], []
+
+    if any(obj.type == "key" and obj.color is not None for obj in _detect_objects(prompt)):
+        return [], []
+
+    if any(door.color is not None for door in _detect_doors(prompt)):
+        return [], []
+
+    door_count = _detect_plural_count(prompt, "door")
+    key_count = _detect_plural_count(prompt, "key")
+    pair_count = max(door_count, key_count)
+    if pair_count <= 0:
+        return [], []
+
+    colors = _maze_color_series(pair_count)
+    door_requests = [
+        DoorRequest(color=colors[index], locked=True)
+        for index in range(pair_count if door_count == 0 else door_count or pair_count)
+    ]
+    key_requests = [
+        ObjectRequest(
+            type="key",
+            color=colors[index],
+            location_hint=LocationHint.ANY,
+            pickup=True,
+        )
+        for index in range(pair_count if key_count == 0 else key_count or pair_count)
+    ]
+    return door_requests, key_requests
+
+
+def _detect_plural_count(prompt: str, noun: str) -> int:
+    number_pattern = "|".join(NUMBER_WORDS)
+    pattern = rf"\b(?P<count>(?:{number_pattern})|\d+)\s+{re.escape(noun)}s?\b"
+    return sum(_parse_number_token(match.group("count")) for match in re.finditer(pattern, prompt))
+
+
+def _maze_color_series(count: int) -> list[Color]:
+    if count <= 0:
+        return []
+    palette = list(Color)
+    return [palette[index % len(palette)] for index in range(count)]
 
 
 def _detect_goal(prompt: str) -> GoalRequest:

@@ -118,6 +118,23 @@ def test_generate_scene_supports_multi_lock_maze_prompt() -> None:
     assert can.on is not None
 
 
+def test_generate_scene_supports_plural_maze_doors_and_keys() -> None:
+    request = parse_prompt(
+        "make a maze. there should be three doors and three keys with 3 different colors "
+        "respectively. goal tile is at the end of the maze",
+        seed=2,
+    )
+
+    scene = generate_scene(request)
+    keys = [obj for obj in scene.objects if obj.type == EntityType.KEY]
+
+    assert len(scene.doors) == 3
+    assert [door.color for door in scene.doors] == ["red", "blue", "green"]
+    assert len(keys) == 3
+    assert [str(key.color) for key in keys] == ["red", "blue", "green"]
+    assert scene.goal.type == GoalType.REACH_GOAL
+
+
 def test_generate_cli_writes_latest_outputs(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
