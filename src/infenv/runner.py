@@ -18,7 +18,7 @@ class TraceEntry(TypedDict):
 
     step: int
     action: str
-    reward: float
+    reward: float | dict[str, int]
     events: list[str]
     success: bool
     agent_position: tuple[int, int] | None

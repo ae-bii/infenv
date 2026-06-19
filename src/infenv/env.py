@@ -9,6 +9,7 @@ from infenv.actions import to_world_action
 from infenv.generator import write_scene_artifacts
 from infenv.observations import make_observation
 from infenv.renderer import play_scene
+from infenv.rewards import compute_reward
 from infenv.schema import SceneSpec
 from infenv.verifier import verify
 from infenv.world import World
@@ -31,22 +32,26 @@ class InfEnv:
         self.max_steps = max_steps
         self.obs_radius = obs_radius
         self.world = World(self.scene_spec)
+        self._reward_event_index = 0
 
     def reset(self, seed: int | None = None):
         """Reset the wrapped world and return the initial observation and info."""
         if seed is not None:
             self.scene_spec = self.scene_spec.model_copy(update={"seed": seed})
         self.world = World(self.scene_spec)
+        self._reward_event_index = 0
         return self._observation(), self._info(terminated=False, truncated=False)
 
     def step(self, action):
         """Advance one step and return Gymnasium-style transition data."""
         normalized_action = self._normalize_action(action)
         self.world.step(normalized_action)
+        new_events = self.world.event_log[self._reward_event_index :]
+        self._reward_event_index = len(self.world.event_log)
 
         terminated = self.world.success
         truncated = self.world.step_count >= self.max_steps and not terminated
-        reward = self._reward(terminated)
+        reward = self._reward(new_events)
         if truncated:
             self.world.done = True
 
@@ -92,13 +97,13 @@ class InfEnv:
             obs_radius=self.obs_radius,
         )
 
-    def _reward(self, terminated: bool) -> float:
-        if self.reward_mode == "sparse":
-            return 1.0 if terminated else 0.0
-        if self.reward_mode == "dense":
-            return 1.0 if terminated else -0.01
-        msg = f"unsupported reward mode: {self.reward_mode}"
-        raise ValueError(msg)
+    def _reward(self, events: list[str]):
+        return compute_reward(
+            self.reward_mode,
+            world=self.world,
+            goal=self.scene_spec.goal,
+            events=events,
+        )
 
     def _info(self, *, terminated: bool, truncated: bool) -> dict[str, object]:
         verification = verify(self.world, self.scene_spec.goal)
