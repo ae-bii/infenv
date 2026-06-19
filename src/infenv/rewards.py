@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from infenv.schema import GoalExpr
 from infenv.schema import EntityType
 from infenv.schema import GoalSpec
 from infenv.schema import GoalType
@@ -16,12 +17,19 @@ def compute_reward(
     mode: str,
     *,
     world: World,
-    goal: GoalSpec,
+    goal: GoalSpec | GoalExpr | None,
     events: Sequence[str],
 ) -> RewardValue:
     """Compute the per-step reward for the configured mode."""
     if mode == "sparse":
         return 1.0 if world.success else 0.0
+    if not isinstance(goal, GoalSpec):
+        if mode == "dense":
+            return -0.001 + (1.0 if world.success else 0.0)
+        if mode == "event":
+            return {"goal_success": int(world.success)}
+        msg = f"unsupported reward mode: {mode}"
+        raise ValueError(msg)
     if mode == "dense":
         return _dense_reward(world, goal, events)
     if mode == "event":

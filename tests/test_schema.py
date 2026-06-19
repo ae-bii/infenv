@@ -50,6 +50,8 @@ def test_scene_spec_accepts_valid_payload() -> None:
     assert spec.theme == "warehouse"
     assert spec.doors[0].color == Color.RED
     assert spec.objects[0].type == EntityType.KEY
+    assert spec.objects[0].pickup is True
+    assert spec.goal is not None
     assert spec.goal.type == GoalType.PICKUP
 
 
@@ -59,6 +61,26 @@ def test_scene_spec_rejects_unknown_object_type() -> None:
 
     with pytest.raises(ValidationError, match="type"):
         SceneSpec.model_validate(payload)
+
+
+def test_scene_spec_accepts_open_color_strings_and_registry_defaults() -> None:
+    payload = make_valid_spec()
+    payload["doors"][0]["color"] = "Purple"  # type: ignore[index]
+    payload["objects"][0]["color"] = "Purple"  # type: ignore[index]
+    payload["objects"][2].pop("pickup")  # type: ignore[index]
+    payload["objects"].append(
+        {"id": "ball_1", "type": "ball", "position": [6, 6], "color": "Orange"}
+    )
+
+    spec = SceneSpec.model_validate(payload)
+    key = next(obj for obj in spec.objects if obj.id == "key_red")
+    ball = next(obj for obj in spec.objects if obj.id == "ball_1")
+
+    assert spec.doors[0].color == "purple"
+    assert key.color == "purple"
+    assert spec.objects[2].pickup is True
+    assert ball.color == "orange"
+    assert ball.pickup is True
 
 
 def test_scene_spec_rejects_unknown_door_room_reference() -> None:

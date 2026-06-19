@@ -11,9 +11,12 @@ from urllib import error, request as urllib_request
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from infenv.registry.colors import DEFAULT_COLORS
+from infenv.registry.colors import normalize_color
+from infenv.registry.objects import OBJECT_DEFS
 from infenv.openai_config import get_openai_responses_url
 from infenv.openai_config import get_openai_timeout_seconds
-from infenv.schema import Color, GoalType
+from infenv.schema import GoalType
 
 
 NUMBER_WORDS = {
@@ -36,12 +39,20 @@ OBJECT_ALIASES = {
     "goal zone": "goal",
 }
 
-DEFAULT_MAZE_COLORS = tuple(color.value for color in Color)
+PARSABLE_OBJECT_TYPES: tuple[str, ...] = tuple(
+    str(object_type)
+    for object_type in OBJECT_DEFS.keys()
+    if object_type not in {"wall", "floor", "door"}
+) + ("cup",)
+
+PICKUPABLE_OBJECT_TYPES: tuple[str, ...] = ("key", "can", "cup", "box", "ball")
+
+DEFAULT_MAZE_COLORS = DEFAULT_COLORS
 
 LLM_PARSE_SYSTEM_PROMPT = """You translate user environment commands into a constrained JSON scene request.
 Do not invent unsupported mechanics.
 Valid families: rooms, maze, warehouse.
-Valid colors: red, blue, green, yellow.
+Valid colors: open strings; preferred palette: red, blue, green, yellow, purple, grey, orange, brown, pink, white, black.
 Valid goals: pickup, reach_goal, unlock_door, goto_object, place_object.
 Return only JSON."""
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
@@ -62,12 +73,7 @@ SCENE_REQUEST_JSON_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "color": {
-                        "anyOf": [
-                            {"type": "string", "enum": ["red", "blue", "green", "yellow"]},
-                            {"type": "null"},
-                        ]
-                    },
+                    "color": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                     "locked": {"type": "boolean"},
                     "location_hint": {
                         "type": "string",
@@ -84,12 +90,7 @@ SCENE_REQUEST_JSON_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
                 "properties": {
                     "type": {"type": "string"},
-                    "color": {
-                        "anyOf": [
-                            {"type": "string", "enum": ["red", "blue", "green", "yellow"]},
-                            {"type": "null"},
-                        ]
-                    },
+                    "color": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                     "location_hint": {
                         "type": "string",
                         "enum": ["any", "first_room", "second_room", "third_room", "behind_door"],
@@ -183,7 +184,7 @@ class DoorRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", use_enum_values=True)
 
-    color: Color | None = None
+    color: str | None = None
     locked: bool = False
     location_hint: LocationHint = LocationHint.ANY
 
@@ -194,7 +195,7 @@ class ObjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", use_enum_values=True)
 
     type: str
-    color: Color | None = None
+    color: str | None = None
     location_hint: LocationHint = LocationHint.ANY
     on: str | None = None
     pickup: bool = False
@@ -392,7 +393,7 @@ def _detect_theme(prompt: str, family: Family) -> str:
 
 def _detect_doors(prompt: str) -> list[DoorRequest]:
     doors: list[DoorRequest] = []
-    color_pattern = "|".join(color.value for color in Color)
+    color_pattern = "|".join(re.escape(color) for color in DEFAULT_COLORS)
     patterns = (
         rf"\b(?:(?P<color>{color_pattern})\s+)?locked\s+door\b",
         rf"\blocked\s+(?P<color>{color_pattern})\s+door\b",
@@ -410,11 +411,12 @@ def _detect_doors(prompt: str) -> list[DoorRequest]:
 def _detect_objects(prompt: str) -> list[ObjectRequest]:
     description_text = prompt.split("goal:", maxsplit=1)[0].strip()
     objects: list[ObjectRequest] = []
-    object_types = ("key", "table", "can", "box", "goal", "switch", "cup")
-    color_pattern = "|".join(color.value for color in Color)
+    color_pattern = "|".join(re.escape(color) for color in DEFAULT_COLORS)
 
-    for object_type in object_types:
-        pattern = rf"\b(?:(?P<color>{color_pattern})\s+)?{re.escape(object_type)}\b"
+    for object_type in PARSABLE_OBJECT_TYPES:
+        pattern = (
+            rf"\b(?:(?P<color>{color_pattern})\s+)?{re.escape(object_type.replace('_', ' '))}\b"
+        )
         for match in re.finditer(pattern, description_text):
             normalized_type = OBJECT_ALIASES.get(object_type, object_type)
             location_hint = _infer_location_hint(description_text, match.start())
@@ -487,10 +489,10 @@ def _detect_plural_count(prompt: str, noun: str) -> int:
     return sum(_parse_number_token(match.group("count")) for match in re.finditer(pattern, prompt))
 
 
-def _maze_color_series(count: int) -> list[Color]:
+def _maze_color_series(count: int) -> list[str]:
     if count <= 0:
         return []
-    palette = list(Color)
+    palette = list(DEFAULT_MAZE_COLORS)
     return [palette[index % len(palette)] for index in range(count)]
 
 
@@ -499,7 +501,7 @@ def _detect_goal(prompt: str) -> GoalRequest:
     normalized_goal = goal_text.strip(". ")
 
     if "pick up" in normalized_goal or "pickup" in normalized_goal:
-        target_type = _first_matching_object_type(normalized_goal) or "can"
+        target_type = _first_matching_pickupable_object_type(normalized_goal) or "can"
         return GoalRequest(type=GoalType.PICKUP, target=target_type, target_type=target_type)
 
     if "move" in normalized_goal and ("goal" in normalized_goal or "goal tile" in normalized_goal):
@@ -610,6 +612,18 @@ def _ensure_goal_support_objects(goal: GoalRequest, objects: list[ObjectRequest]
         objects.append(ObjectRequest(type="goal", location_hint=LocationHint.ANY))
     if goal.target_type == "goal" and not any(obj.type == "goal" for obj in objects):
         objects.append(ObjectRequest(type="goal", location_hint=LocationHint.BEHIND_DOOR))
+    if (
+        goal.type == GoalType.PICKUP
+        and goal.target_type is not None
+        and not any(obj.type == goal.target_type for obj in objects)
+    ):
+        objects.append(
+            ObjectRequest(
+                type=goal.target_type,
+                location_hint=LocationHint.ANY,
+                pickup=True,
+            )
+        )
 
 
 def _apply_goal_hints(goal: GoalRequest, objects: list[ObjectRequest]) -> None:
@@ -649,15 +663,24 @@ def _dedupe_objects(objects: list[ObjectRequest]) -> list[ObjectRequest]:
 
 
 def _first_matching_color(text: str) -> str | None:
-    for color in Color:
-        if color.value in text:
-            return color.value
+    for color in DEFAULT_COLORS:
+        if color in text:
+            return color
     return None
 
 
 def _first_matching_object_type(text: str) -> str | None:
-    for object_type in ("key", "can", "cup", "box", "goal", "switch", "table"):
-        if object_type in text:
+    normalized_text = _normalize_prompt(text)
+    for object_type in PARSABLE_OBJECT_TYPES:
+        if re.search(rf"\b{re.escape(object_type.replace('_', ' '))}\b", normalized_text):
+            return OBJECT_ALIASES.get(object_type, object_type)
+    return None
+
+
+def _first_matching_pickupable_object_type(text: str) -> str | None:
+    normalized_text = _normalize_prompt(text)
+    for object_type in PICKUPABLE_OBJECT_TYPES:
+        if re.search(rf"\b{re.escape(object_type)}\b", normalized_text):
             return OBJECT_ALIASES.get(object_type, object_type)
     return None
 
@@ -685,10 +708,8 @@ def _extract_move_target_type(text: str) -> str | None:
     return _first_matching_object_type(text)
 
 
-def _parse_color(color: str | None) -> Color | None:
-    if color is None:
-        return None
-    return Color(color)
+def _parse_color(color: str | None) -> str | None:
+    return normalize_color(color)
 
 
 def _latest_location_hint_for_type(
@@ -731,9 +752,7 @@ def _dedupe_doors(doors: list[DoorRequest]) -> list[DoorRequest]:
     return deduped
 
 
-def _color_value(color: Color | str | None) -> str | None:
-    if isinstance(color, Color):
-        return color.value
+def _color_value(color: str | None) -> str | None:
     return color
 
 

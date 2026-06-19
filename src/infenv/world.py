@@ -6,7 +6,9 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from infenv.registry.objects import get_object_def
 from infenv.schema import EntityType, GoalSpec, GoalType, Position, SceneSpec
+from infenv.schema import goal_is_satisfied
 
 
 class Action(StrEnum):
@@ -40,7 +42,7 @@ class ObjectRuntime(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    type: EntityType
+    type: str
     position: Position
     color: str | None = None
     on: str | None = None
@@ -92,7 +94,7 @@ class World:
                 position=obj.position,
                 color=str(obj.color) if obj.color is not None else None,
                 on=obj.on,
-                pickup=obj.pickup,
+                pickup=obj.pickup if obj.pickup is not None else False,
                 carried=obj.id in self.inventory,
             )
             for obj in self._initial_spec.objects
@@ -369,6 +371,15 @@ class World:
 
     def _grid_rows(self) -> list[str]:
         grid = [[" " for _ in range(self.spec.width)] for _ in range(self.spec.height)]
+        glyphs = {
+            "wall": "#",
+            "table": "T",
+            "can": "c",
+            "box": "B",
+            "key": "k",
+            "goal": "G",
+            "switch": "S",
+        }
 
         for room in self.spec.rooms:
             x, y, width, height = room.rect
@@ -383,15 +394,10 @@ class World:
         for obj in self.objects.values():
             if obj.carried:
                 continue
-            glyph = {
-                EntityType.WALL: "#",
-                EntityType.TABLE: "T",
-                EntityType.CAN: "c",
-                EntityType.BOX: "B",
-                EntityType.KEY: "k",
-                EntityType.GOAL: "G",
-                EntityType.SWITCH: "S",
-            }.get(obj.type, "?")
+            glyph = glyphs.get(obj.type)
+            if glyph is None:
+                obj_def = get_object_def(obj.type)
+                glyph = obj_def.render_glyph if obj_def is not None else "?"
             x, y = obj.position
             grid[y][x] = glyph
 
@@ -404,51 +410,23 @@ class World:
         return ["".join(row) for row in grid]
 
     def _update_goal_status(self) -> None:
-        goal = self.spec.goal
-        self.success = self._goal_satisfied(goal)
+        goal = self._initial_spec.active_goal
+        self.success = goal_is_satisfied(self, goal)
         self.done = self.success
         if self.success:
-            if goal.type == GoalType.GOTO_OBJECT and goal.target is not None:
-                self._record_unique_event(f"reached:{goal.target}")
-            if (
-                goal.type == GoalType.PLACE_OBJECT
-                and goal.required_item is not None
-                and goal.target is not None
-            ):
-                self._record_unique_event(f"placed:{goal.required_item}:{goal.target}")
+            if isinstance(goal, GoalSpec):
+                if goal.type == GoalType.GOTO_OBJECT and goal.target is not None:
+                    self._record_unique_event(f"reached:{goal.target}")
+                if (
+                    goal.type == GoalType.PLACE_OBJECT
+                    and goal.required_item is not None
+                    and goal.target is not None
+                ):
+                    self._record_unique_event(f"placed:{goal.required_item}:{goal.target}")
             self._record_unique_event("goal_success")
 
     def _goal_satisfied(self, goal: GoalSpec) -> bool:
-        if goal.type == GoalType.PICKUP:
-            return goal.target in self.inventory
-
-        if goal.type == GoalType.GOTO_OBJECT:
-            target = self.objects.get(goal.target or "")
-            return target is not None and self._is_adjacent_or_same(
-                self.agent_position, target.position
-            )
-
-        if goal.type == GoalType.GOTO_POSITION:
-            return goal.position == self.agent_position
-
-        if goal.type == GoalType.UNLOCK_DOOR:
-            door = self.doors.get(goal.target or "")
-            return door is not None and not door.locked
-
-        if goal.type == GoalType.REACH_GOAL:
-            target = self.objects.get(goal.target or "")
-            return target is not None and target.position == self.agent_position
-
-        if goal.type == GoalType.PLACE_OBJECT:
-            item = self.objects.get(goal.required_item or "")
-            target = self.objects.get(goal.target or "")
-            return (
-                item is not None
-                and target is not None
-                and (item.position == target.position or item.on == target.id)
-            )
-
-        return False
+        return goal_is_satisfied(self, goal)
 
     def _room_id_at(self, position: Position) -> str | None:
         for room in self.spec.rooms:

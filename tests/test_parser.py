@@ -66,6 +66,15 @@ def test_parse_prompt_handles_plural_maze_doors_and_keys() -> None:
     assert request.goal.type == "reach_goal"
 
 
+def test_parse_prompt_handles_extended_color_palette() -> None:
+    request = parse_prompt(
+        "make a warehouse with a purple key, a purple locked door, and a can on a table."
+    )
+
+    assert request.locked_doors[0].color == "purple"
+    assert any(obj.type == "key" and obj.color == "purple" for obj in request.objects)
+
+
 def test_parse_prompt_defaults_ambiguous_pickup_prompt_sensibly() -> None:
     request = parse_prompt(
         "make a small apartment where the agent must pick up a cup from a table."

@@ -6,6 +6,7 @@ from collections import deque
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from infenv.schema import GoalExpr
 from infenv.schema import SceneSpec
 from infenv.verifier import verify
 from infenv.world import Action, World
@@ -28,7 +29,7 @@ def solve_scene(spec: SceneSpec, max_steps: int = 500) -> SolveResult:
     """Solve a scene with BFS over symbolic world state."""
     initial_world = World(spec)
     if initial_world.success:
-        verification = verify(initial_world, spec.goal)
+        verification = verify(initial_world, spec.active_goal)
         return SolveResult(
             success=verification.success,
             actions=[],
@@ -57,7 +58,7 @@ def solve_scene(spec: SceneSpec, max_steps: int = 500) -> SolveResult:
 
             next_path = [*path, action]
             if candidate.success:
-                verification = verify(candidate, spec.goal)
+                verification = verify(candidate, spec.active_goal)
                 return SolveResult(
                     success=verification.success,
                     actions=[step.value for step in next_path],
@@ -70,7 +71,7 @@ def solve_scene(spec: SceneSpec, max_steps: int = 500) -> SolveResult:
             visited.add(after_key)
             queue.append((candidate, next_path))
 
-    verification = verify(initial_world, spec.goal)
+    verification = verify(initial_world, spec.active_goal)
     return SolveResult(
         success=False,
         steps=max_steps,
@@ -81,12 +82,15 @@ def solve_scene(spec: SceneSpec, max_steps: int = 500) -> SolveResult:
 
 def _candidate_actions(world: World) -> list[Action]:
     actions = [Action.UP, Action.DOWN, Action.LEFT, Action.RIGHT]
+    active_goal = world.spec.active_goal
 
     if world._pickup_candidates():
         actions.append(Action.PICKUP)
     if world._adjacent_doors():
         actions.append(Action.TOGGLE)
-    if world.inventory and world.spec.goal.type == "place_object":
+    if world.inventory and (
+        isinstance(active_goal, GoalExpr) or getattr(active_goal, "type", None) == "place_object"
+    ):
         actions.append(Action.DROP)
 
     return actions

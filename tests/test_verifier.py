@@ -15,6 +15,7 @@ def test_pickup_goal_succeeds_only_after_pickup() -> None:
     box = next(obj for obj in scene.objects if obj.type == "box")
     result = solve_scene(scene)
 
+    assert scene.goal is not None
     before = verify(world, scene.goal)
     for action_name in result.actions:
         world.step(Action(action_name))
@@ -48,6 +49,7 @@ def test_reach_goal_succeeds_only_on_goal_tile() -> None:
     )
     world = World(scene)
 
+    assert scene.goal is not None
     before = verify(world, scene.goal)
     result = solve_scene(scene)
 

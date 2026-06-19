@@ -7,7 +7,8 @@ from typing import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from infenv.schema import Color, DoorSpec, EntityType, GoalType, ObjectSpec, Position, SceneSpec
+from infenv.schema import Color, DoorSpec, EntityType, GoalExpr, GoalType, ObjectSpec, Position
+from infenv.schema import SceneSpec
 
 
 class ValidationCheck(BaseModel):
@@ -39,6 +40,8 @@ def validate_scene(spec: SceneSpec) -> ValidationReport:
         _connectivity_check(spec),
         _objective_check(spec),
     ]
+    if spec.goal_expr is not None:
+        checks.append(_goal_expr_check(spec))
     return ValidationReport(valid=all(check.passed for check in checks), checks=checks)
 
 
@@ -63,7 +66,14 @@ def _bounds_check(spec: SceneSpec) -> ValidationCheck:
     if not _in_bounds(spec.agent.position, spec):
         messages.append(f"agent is out of bounds at {spec.agent.position}")
 
-    if spec.goal.position is not None and not _in_bounds(spec.goal.position, spec):
+    if (
+        spec.goal is not None
+        and spec.goal.position is not None
+        and not _in_bounds(
+            spec.goal.position,
+            spec,
+        )
+    ):
         messages.append(f"goal position is out of bounds at {spec.goal.position}")
 
     return ValidationCheck(
@@ -149,6 +159,13 @@ def _connectivity_check(spec: SceneSpec) -> ValidationCheck:
 
 
 def _objective_check(spec: SceneSpec) -> ValidationCheck:
+    if spec.goal is None:
+        return ValidationCheck(
+            name="Objective",
+            passed=True,
+            messages=["goal_expr objective checks passed"],
+        )
+
     messages: list[str] = []
     object_by_id = {obj.id: obj for obj in spec.objects}
     door_by_id = {door.id: door for door in spec.doors}
@@ -200,6 +217,9 @@ def _validate_goal_reachability(
     reachable_positions: set[Position],
     acquired_colors: set[str],
 ) -> list[str]:
+    if spec.goal is None:
+        return []
+
     messages: list[str] = []
     object_by_id = {obj.id: obj for obj in spec.objects}
 
@@ -232,6 +252,22 @@ def _validate_goal_reachability(
             messages.append(f"place_object target {target.id} is not reachable")
 
     return messages
+
+
+def _goal_expr_check(spec: SceneSpec) -> ValidationCheck:
+    if spec.goal_expr is None:
+        return ValidationCheck(
+            name="GoalExpr",
+            passed=True,
+            messages=["no goal_expr configured"],
+        )
+
+    messages = _validate_goal_expr_semantics(spec.goal_expr)
+    return ValidationCheck(
+        name="GoalExpr",
+        passed=not messages,
+        messages=messages or ["goal_expr checks passed"],
+    )
 
 
 def _reachable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
@@ -332,3 +368,12 @@ def _neighbors(position: Position) -> Iterable[Position]:
 def _in_bounds(position: Position, spec: SceneSpec) -> bool:
     x, y = position
     return 0 <= x < spec.width and 0 <= y < spec.height
+
+
+def _validate_goal_expr_semantics(goal_expr: GoalExpr) -> list[str]:
+    messages: list[str] = []
+    if goal_expr.kind == "predicate" and goal_expr.predicate is None:
+        messages.append("predicate goal_expr missing predicate")
+    for child in goal_expr.children:
+        messages.extend(_validate_goal_expr_semantics(child))
+    return messages

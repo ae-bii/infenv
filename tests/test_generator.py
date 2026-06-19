@@ -30,6 +30,7 @@ def test_generate_scene_places_key_before_locked_door_for_room_graph() -> None:
         next(obj for obj in scene.objects if obj.type == EntityType.CAN).position[0]
         > scene.doors[0].position[0]
     )
+    assert scene.goal is not None
     assert scene.goal.type == GoalType.PICKUP
 
 
@@ -45,6 +46,7 @@ def test_generate_scene_places_goal_behind_locked_door_in_maze() -> None:
     assert scene.doors[0].locked is True
     assert scene.doors[0].color == "blue"
     assert goal.position[0] >= scene.doors[0].position[0]
+    assert scene.goal is not None
     assert scene.goal.type == GoalType.REACH_GOAL
 
 
@@ -59,6 +61,7 @@ def test_generate_scene_creates_goal_object_for_place_object_task() -> None:
 
     assert any(obj.type == EntityType.GOAL for obj in scene.objects)
     assert any(obj.type == EntityType.BOX for obj in scene.objects)
+    assert scene.goal is not None
     assert scene.goal.type == GoalType.PLACE_OBJECT
     assert scene.goal.required_item is not None
 
@@ -132,6 +135,7 @@ def test_generate_scene_supports_plural_maze_doors_and_keys() -> None:
     assert [door.color for door in scene.doors] == ["red", "blue", "green"]
     assert len(keys) == 3
     assert [str(key.color) for key in keys] == ["red", "blue", "green"]
+    assert scene.goal is not None
     assert scene.goal.type == GoalType.REACH_GOAL
 
 

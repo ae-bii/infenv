@@ -8,6 +8,7 @@ from random import Random
 
 import pygame
 
+from infenv.registry.objects import get_object_def
 from infenv.parser import GoalRequest, LocationHint, SceneRequest
 from infenv.schema import (
     AgentSpec,
@@ -89,14 +90,16 @@ def _generate_open_warehouse_scene(request: SceneRequest) -> SceneSpec:
     if not any(obj.type == EntityType.TABLE for obj in object_specs):
         table_position = _pop_position(occupancy[room.id], room, rng, preferred="center")
         object_specs.append(
-            ObjectSpec(id="table_1", type=EntityType.TABLE, position=table_position)
+            ObjectSpec(id="table_1", type=EntityType.TABLE.value, position=table_position)
         )
     if not any(obj.type == EntityType.GOAL for obj in object_specs) and request.goal.type in {
         GoalType.PLACE_OBJECT,
         GoalType.REACH_GOAL,
     }:
         goal_position = _pop_position(occupancy[room.id], room, rng, preferred="right")
-        object_specs.append(ObjectSpec(id="goal_1", type=EntityType.GOAL, position=goal_position))
+        object_specs.append(
+            ObjectSpec(id="goal_1", type=EntityType.GOAL.value, position=goal_position)
+        )
 
     object_specs.extend(_warehouse_obstacles(occupancy[room.id], room, rng))
     goal_spec = _materialize_goal(request.goal, object_specs, [])
@@ -154,7 +157,7 @@ def _generate_maze_scene(request: SceneRequest) -> SceneSpec:
             if (x, y) in open_cells or (x, y) in blocked_cells:
                 continue
             wall_objects.append(
-                ObjectSpec(id=f"wall_{wall_index}", type=EntityType.WALL, position=(x, y))
+                ObjectSpec(id=f"wall_{wall_index}", type=EntityType.WALL.value, position=(x, y))
             )
             wall_index += 1
 
@@ -311,7 +314,7 @@ def _materialize_objects(
                 table_position = position
                 table_id = _next_id("table", counters)
                 object_specs.append(
-                    ObjectSpec(id=table_id, type=EntityType.TABLE, position=table_position)
+                    ObjectSpec(id=table_id, type=EntityType.TABLE.value, position=table_position)
                 )
                 support_id = table_id
             position = _object_position_by_id(object_specs, support_id)
@@ -319,7 +322,7 @@ def _materialize_objects(
         object_specs.append(
             ObjectSpec(
                 id=_next_id(obj_request.type, counters, obj_request.color),
-                type=EntityType(obj_request.type),
+                type=obj_request.type,
                 position=position,
                 color=obj_request.color,
                 on=support_id,
@@ -333,7 +336,7 @@ def _materialize_objects(
         room = final_room
         position = _pop_position(occupancy[room.id], room_by_id[room.id], rng, preferred="right")
         object_specs.append(
-            ObjectSpec(id=_next_id("goal", counters), type=EntityType.GOAL, position=position)
+            ObjectSpec(id=_next_id("goal", counters), type=EntityType.GOAL.value, position=position)
         )
 
     return object_specs
@@ -384,7 +387,7 @@ def _materialize_maze_objects(
             if support_id is None:
                 table_id = _next_id("table", counters)
                 object_specs.append(
-                    ObjectSpec(id=table_id, type=EntityType.TABLE, position=position)
+                    ObjectSpec(id=table_id, type=EntityType.TABLE.value, position=position)
                 )
                 support_id = table_id
             else:
@@ -393,7 +396,7 @@ def _materialize_maze_objects(
         object_specs.append(
             ObjectSpec(
                 id=_next_id(obj_request.type, counters, obj_request.color),
-                type=EntityType(obj_request.type),
+                type=obj_request.type,
                 position=position,
                 color=obj_request.color,
                 on=support_id,
@@ -406,7 +409,7 @@ def _materialize_maze_objects(
     ):
         object_specs.append(
             ObjectSpec(
-                id=_next_id("goal", counters), type=EntityType.GOAL, position=final_path_cell
+                id=_next_id("goal", counters), type=EntityType.GOAL.value, position=final_path_cell
             )
         )
 
@@ -502,7 +505,11 @@ def _warehouse_obstacles(
             break
         obstacle_position = _pop_position(positions, room, rng, preferred="center")
         obstacles.append(
-            ObjectSpec(id=f"wall_obs_{index + 1}", type=EntityType.WALL, position=obstacle_position)
+            ObjectSpec(
+                id=f"wall_obs_{index + 1}",
+                type=EntityType.WALL.value,
+                position=obstacle_position,
+            )
         )
     return obstacles
 
@@ -818,6 +825,20 @@ def _color_for_door(door: DoorSpec) -> tuple[int, int, int]:
         return (60, 160, 90)
     if str(door.color) == "yellow":
         return (220, 190, 70)
+    if str(door.color) == "purple":
+        return (145, 92, 180)
+    if str(door.color) == "grey":
+        return (150, 150, 160)
+    if str(door.color) == "orange":
+        return (220, 140, 60)
+    if str(door.color) == "brown":
+        return (140, 100, 70)
+    if str(door.color) == "pink":
+        return (220, 130, 180)
+    if str(door.color) == "white":
+        return (230, 230, 230)
+    if str(door.color) == "black":
+        return (40, 40, 40)
     return (170, 170, 170)
 
 
@@ -838,4 +859,12 @@ def _color_for_object(obj: ObjectSpec) -> tuple[int, int, int]:
         return (90, 190, 120)
     if obj.type == EntityType.SWITCH:
         return (180, 90, 180)
+    obj_def = get_object_def(obj.type)
+    if obj_def is not None:
+        if obj_def.dangerous:
+            return (192, 76, 76)
+        if obj_def.blocks_movement:
+            return (110, 110, 120)
+        if obj_def.pickupable:
+            return (180, 180, 180)
     return (190, 190, 190)

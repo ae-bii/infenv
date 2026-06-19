@@ -9,7 +9,9 @@ from dataclasses import field
 import pygame
 import numpy as np
 
+from infenv.registry.objects import get_object_def
 from infenv.schema import EntityType, SceneSpec
+from infenv.schema import goal_label
 from infenv.world import Action, World
 
 
@@ -234,6 +236,14 @@ def _draw_objects(screen: pygame.Surface, world: World) -> None:
             pygame.draw.rect(screen, GOAL, rect.inflate(-6, -6), width=3, border_radius=4)
         elif obj.type == EntityType.SWITCH:
             pygame.draw.rect(screen, SWITCH, rect.inflate(-12, -12), border_radius=6)
+        else:
+            obj_def = get_object_def(obj.type)
+            if obj_def is not None:
+                color = _color_for_named_value(obj.color, fallback=(190, 190, 190))
+                if obj_def.pickupable:
+                    pygame.draw.circle(screen, color, center, TILE // 6)
+                else:
+                    pygame.draw.rect(screen, color, rect.inflate(-10, -10), border_radius=4)
 
 
 def _draw_agent(screen: pygame.Surface, world: World) -> None:
@@ -257,7 +267,7 @@ def _draw_hud(
     pygame.draw.rect(screen, (15, 18, 24), hud_rect)
     pygame.draw.line(screen, (40, 46, 56), (0, hud_top), (hud_rect.width, hud_top), 1)
 
-    goal_text = _goal_label(world.spec.goal)
+    goal_text = goal_label(world.spec.active_goal, world.spec.mission)
     inventory_text = ", ".join(world.inventory) if world.inventory else "empty"
     status_text = "SUCCESS" if world.success else ("RUNNING" if not world.done else "DONE")
     status_color = SUCCESS if world.success else MUTED
@@ -309,14 +319,6 @@ def _action_from_key(key: int) -> Action | None:
     return bindings.get(key)
 
 
-def _goal_label(goal) -> str:
-    if goal.type == "goto_position":
-        return f"{goal.type} -> {goal.position}"
-    if goal.required_item is not None:
-        return f"{goal.type} -> {goal.required_item} to {goal.target}"
-    return f"{goal.type} -> {goal.target}"
-
-
 def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
@@ -342,4 +344,18 @@ def _color_for_named_value(
         return (66, 168, 102)
     if name == "yellow":
         return (232, 196, 62)
+    if name == "purple":
+        return (147, 92, 181)
+    if name == "grey":
+        return (150, 150, 160)
+    if name == "orange":
+        return (228, 145, 63)
+    if name == "brown":
+        return (138, 101, 72)
+    if name == "pink":
+        return (224, 132, 179)
+    if name == "white":
+        return (236, 236, 236)
+    if name == "black":
+        return (40, 40, 44)
     return fallback

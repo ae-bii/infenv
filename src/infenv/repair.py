@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any, Protocol
 
+from infenv.registry.colors import DEFAULT_COLORS
+from infenv.registry.objects import OBJECT_DEFS
 from infenv.schema import EntityType, GoalType, ObjectSpec, SceneSpec
 from infenv.validator import ValidationCheck
 from infenv.validator import ValidationReport
@@ -199,34 +201,39 @@ def _repair_scene_spec(spec: SceneSpec, report: ValidationReport) -> SceneSpec:
             ):
                 object_id = match.group(2)
                 _move_object_to_free_position(repaired, object_id)
-            elif "goal position is out of bounds" in message and repaired.goal.position is not None:
-                repaired.goal.position = _first_free_position(repaired)
+            elif "goal position is out of bounds" in message:
+                goal = repaired.goal
+                if goal is not None and goal.position is not None:
+                    goal.position = _first_free_position(repaired)
 
     return repaired
 
 
 def _repair_goal_target(spec: SceneSpec, target_text: str) -> None:
+    goal = spec.goal
+    if goal is None:
+        return
     normalized_target = _normalize_reference_text(target_text)
-    goal_type = str(spec.goal.type).strip().lower()
+    goal_type = str(goal.type).strip().lower()
     color = _extract_color(normalized_target)
 
     if goal_type in {GoalType.REACH_GOAL.value, GoalType.PLACE_OBJECT.value}:
         goal_object = _first_object_id(spec, EntityType.GOAL.value, color=color)
         if goal_object is not None:
-            spec.goal.target = goal_object
+            goal.target = goal_object
             return
 
     if goal_type == GoalType.UNLOCK_DOOR.value:
         door_id = _first_door_id(spec, color=color)
         if door_id is not None:
-            spec.goal.target = door_id
+            goal.target = door_id
             return
 
     object_type = _infer_object_type(normalized_target)
     if object_type is not None:
         object_id = _first_object_id(spec, object_type, color=color)
         if object_id is not None:
-            spec.goal.target = object_id
+            goal.target = object_id
             return
 
     if color is not None and goal_type not in {
@@ -235,19 +242,22 @@ def _repair_goal_target(spec: SceneSpec, target_text: str) -> None:
     }:
         object_id = _first_object_id_by_color(spec, color)
         if object_id is not None:
-            spec.goal.target = object_id
+            goal.target = object_id
             return
 
     if "door" in normalized_target:
         door_id = _first_door_id(spec)
         if door_id is not None:
-            spec.goal.target = door_id
+            goal.target = door_id
 
 
 def _repair_goal_required_item(spec: SceneSpec, item_text: str) -> None:
+    goal = spec.goal
+    if goal is None:
+        return
     resolved_item = _resolve_object_reference(spec, item_text)
     if resolved_item is not None:
-        spec.goal.required_item = resolved_item
+        goal.required_item = resolved_item
 
 
 def _resolve_object_reference(spec: SceneSpec, reference: str) -> str | None:
@@ -305,8 +315,10 @@ def _first_door_id(spec: SceneSpec, *, color: str | None = None) -> str | None:
 
 
 def _infer_object_type(reference: str) -> str | None:
-    for object_type in ("goal", "key", "can", "box", "switch", "table"):
-        if re.search(rf"\b{re.escape(object_type)}\b", reference):
+    normalized_reference = _normalize_reference_text(reference)
+    for object_type in tuple(str(key) for key in OBJECT_DEFS.keys()):
+        normalized_object_type: str = object_type.replace("_", " ")
+        if re.search(rf"\b{re.escape(normalized_object_type)}\b", normalized_reference):
             return object_type
     if re.search(r"\bcup\b", reference):
         return "can"
@@ -314,7 +326,7 @@ def _infer_object_type(reference: str) -> str | None:
 
 
 def _extract_color(reference: str) -> str | None:
-    for color in ("red", "blue", "green", "yellow"):
+    for color in DEFAULT_COLORS:
         if re.search(rf"\b{color}\b", reference):
             return color
     return None

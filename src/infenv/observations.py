@@ -6,8 +6,11 @@ from typing import Any
 
 import numpy as np
 
+from infenv.registry.objects import get_object_def
 from infenv.renderer import render_frame
 from infenv.schema import EntityType, SceneSpec
+from infenv.schema import goal_label
+from infenv.schema import goal_payload
 from infenv.world import World
 
 
@@ -51,6 +54,7 @@ def make_observation(
 
 
 def _symbolic_observation(world: World, scene_spec: SceneSpec) -> dict[str, Any]:
+    active_goal = scene_spec.active_goal
     return {
         "agent": {
             "position": list(world.agent_position),
@@ -79,12 +83,7 @@ def _symbolic_observation(world: World, scene_spec: SceneSpec) -> dict[str, Any]
             for obj in world.objects.values()
             if not obj.carried
         ],
-        "goal": {
-            "type": str(scene_spec.goal.type),
-            "target": scene_spec.goal.target,
-            "required_item": scene_spec.goal.required_item,
-            "position": scene_spec.goal.position,
-        },
+        "goal": goal_payload(active_goal),
         "step_count": world.step_count,
         "events": list(world.event_log),
     }
@@ -123,6 +122,7 @@ def _grid_observation(world: World) -> np.ndarray:
         if obj.carried:
             continue
         x, y = obj.position
+        obj_def = get_object_def(obj.type)
         if obj.type == EntityType.KEY:
             grid[y, x, channel_index["key"]] = 1
         elif obj.type in {EntityType.CAN, EntityType.BOX}:
@@ -131,7 +131,11 @@ def _grid_observation(world: World) -> np.ndarray:
             grid[y, x, channel_index["table"]] = 1
         elif obj.type == EntityType.GOAL:
             grid[y, x, channel_index["goal"]] = 1
-        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}:
+        elif obj_def is not None and obj_def.pickupable:
+            grid[y, x, channel_index["pickup_object"]] = 1
+        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX} or (
+            obj_def is not None and obj_def.blocks_movement
+        ):
             grid[y, x, channel_index["blocked"]] = 1
 
     for door in world.doors.values():
@@ -156,12 +160,7 @@ def _grid_observation(world: World) -> np.ndarray:
 
 
 def _goal_text(scene_spec: SceneSpec) -> str:
-    goal = scene_spec.goal
-    if goal.type == "pickup" and goal.target is not None:
-        return f"Pick up {goal.target}."
-    if goal.target is not None:
-        return f"{goal.type}: {goal.target}."
-    return f"{goal.type}."
+    return goal_label(scene_spec.active_goal, scene_spec.mission)
 
 
 def _within_radius(first: tuple[int, int], second: tuple[int, int], radius: int) -> bool:

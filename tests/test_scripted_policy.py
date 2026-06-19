@@ -13,6 +13,7 @@ def test_scripted_policy_solves_a_known_environment() -> None:
             seed=2,
         )
     )
+    assert scene.goal is not None
     env = InfEnv(scene, obs_mode="symbolic", reward_mode="sparse", max_steps=50)
     observation, _ = env.reset(seed=2)
 

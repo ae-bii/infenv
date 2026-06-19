@@ -18,6 +18,7 @@ PROMPT = (
 def test_generate_with_repair_retries_with_validator_feedback(tmp_path: Path) -> None:
     base_scene = generate_scene(parse_prompt(PROMPT, seed=2))
     invalid_scene = base_scene.model_copy(deep=True)
+    assert invalid_scene.goal is not None
     invalid_scene.objects = [
         obj for obj in invalid_scene.objects if obj.id != invalid_scene.goal.target
     ]
@@ -49,6 +50,7 @@ def test_generate_with_repair_retries_with_validator_feedback(tmp_path: Path) ->
 def test_generate_with_repair_fixes_generic_goal_target(tmp_path: Path) -> None:
     prompt = "generate a maze with a blue key, a locked blue door, and a goal tile behind the door."
     base_scene = generate_scene(parse_prompt(prompt, seed=2))
+    assert base_scene.goal is not None
     invalid_scene = base_scene.model_copy(
         update={"goal": base_scene.goal.model_copy(update={"target": "key"})}
     )

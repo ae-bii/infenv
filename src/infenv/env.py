@@ -30,7 +30,7 @@ class InfEnv:
         self.obs_radius = obs_radius
         self.world = World(self.scene_spec)
         self._viewer: HumanViewer | None = None
-        verification = verify(self.world, self.scene_spec.goal)
+        verification = verify(self.world, self.scene_spec.active_goal)
         self._event_index = len(self.world.event_log)
         self._verifier_event_index = len(verification.events)
 
@@ -41,7 +41,7 @@ class InfEnv:
         self.world = World(self.scene_spec)
         if self._viewer is not None:
             self._viewer.set_world(self.world)
-        verification = verify(self.world, self.scene_spec.goal)
+        verification = verify(self.world, self.scene_spec.active_goal)
         self._event_index = len(self.world.event_log)
         self._verifier_event_index = len(verification.events)
         return (
@@ -61,7 +61,7 @@ class InfEnv:
         self.world.step(normalized_action)
         new_events = self.world.event_log[self._event_index :]
         self._event_index = len(self.world.event_log)
-        verification = verify(self.world, self.scene_spec.goal)
+        verification = verify(self.world, self.scene_spec.active_goal)
         new_verifier_events = verification.events[self._verifier_event_index :]
         self._verifier_event_index = len(verification.events)
 
@@ -111,7 +111,11 @@ class InfEnv:
     @property
     def goal(self) -> dict[str, object]:
         """Return the current goal as a serializable payload."""
-        return self.scene_spec.goal.model_dump()
+        return (
+            self.scene_spec.active_goal.model_dump()
+            if self.scene_spec.active_goal is not None
+            else {}
+        )
 
     def _observation(self):
         return make_observation(
@@ -125,7 +129,7 @@ class InfEnv:
         return compute_reward(
             self.reward_mode,
             world=self.world,
-            goal=self.scene_spec.goal,
+            goal=self.scene_spec.active_goal,
             events=events,
         )
 

@@ -11,8 +11,10 @@ from typing import Any
 
 from infenv.generator import generate_scene
 from infenv.generators.deterministic import DeterministicSceneGenerator
+from infenv.registry.colors import DEFAULT_COLORS
 from infenv.openai_config import get_openai_base_url
 from infenv.openai_config import get_openai_timeout_seconds
+from infenv.registry.objects import OBJECT_DEFS
 from infenv.parser import parse_prompt_with_llm
 from infenv.schema import SceneSpec
 
@@ -22,7 +24,8 @@ Return only valid JSON.
 
 Requirements:
 - Match the SceneSpec shape exactly.
-- Use supported entities and goal types only.
+- Use registry-backed object types and supported goal types only.
+- Use open color strings; preferred palette: red, blue, green, yellow, purple, grey, orange, brown, pink, white, black.
 - Keep the agent on a valid floor tile.
 - Keep required keys reachable before locked doors.
 - Place objects on valid positions.
@@ -298,8 +301,10 @@ def _first_door_id(
 
 
 def _infer_object_type(reference: str) -> str | None:
-    for object_type in ("goal", "key", "can", "box", "switch", "table"):
-        if re.search(rf"\b{re.escape(object_type)}\b", reference):
+    normalized_reference = _normalize_reference_text(reference)
+    for object_type in tuple(str(key) for key in OBJECT_DEFS.keys()):
+        normalized_object_type: str = object_type.replace("_", " ")
+        if re.search(rf"\b{re.escape(normalized_object_type)}\b", normalized_reference):
             return object_type
     if re.search(r"\bcup\b", reference):
         return "can"
@@ -307,7 +312,7 @@ def _infer_object_type(reference: str) -> str | None:
 
 
 def _extract_color(reference: str) -> str | None:
-    for color in ("red", "blue", "green", "yellow"):
+    for color in DEFAULT_COLORS:
         if re.search(rf"\b{color}\b", reference):
             return color
     return None
