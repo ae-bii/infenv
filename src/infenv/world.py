@@ -447,12 +447,18 @@ class World:
         grid = [[" " for _ in range(self.spec.width)] for _ in range(self.spec.height)]
         glyphs = {
             "wall": "#",
+            "ball": "b",
             "table": "T",
             "can": "c",
             "box": "B",
             "key": "k",
             "goal": "G",
             "switch": "S",
+            "lava": "L",
+            "water": "W",
+            "bridge": "=",
+            "moving_obstacle": "M",
+            "distractor": "?",
         }
 
         for room in self.spec.rooms:

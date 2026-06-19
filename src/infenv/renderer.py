@@ -21,6 +21,7 @@ BACKGROUND = (20, 22, 28)
 FLOOR = (205, 211, 219)
 WALL = (49, 56, 66)
 ROOM_BORDER = (109, 117, 129)
+BALL = (214, 168, 70)
 TABLE = (139, 94, 60)
 CAN = (168, 173, 179)
 BOX = (171, 132, 82)
@@ -223,6 +224,10 @@ def _draw_objects(screen: pygame.Surface, world: World) -> None:
             pygame.draw.rect(screen, WALL, rect)
         elif obj.type == EntityType.TABLE:
             pygame.draw.rect(screen, TABLE, rect.inflate(-6, -10), border_radius=4)
+        elif obj.type == EntityType.BALL:
+            color = _color_for_named_value(obj.color, fallback=BALL)
+            pygame.draw.circle(screen, color, center, TILE // 5)
+            pygame.draw.circle(screen, (255, 255, 255), (center[0] - 3, center[1] - 3), 2)
         elif obj.type == EntityType.CAN:
             pygame.draw.circle(screen, CAN, center, TILE // 5)
         elif obj.type == EntityType.BOX:
