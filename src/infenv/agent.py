@@ -7,6 +7,7 @@ from collections import deque
 from pydantic import BaseModel, ConfigDict, Field
 
 from infenv.schema import SceneSpec
+from infenv.verifier import verify
 from infenv.world import Action, World
 
 
@@ -20,13 +21,22 @@ class SolveResult(BaseModel):
     events: list[str] = Field(default_factory=list)
     steps: int = 0
     failure_reason: str | None = None
+    goal: dict[str, object] = Field(default_factory=dict)
 
 
 def solve_scene(spec: SceneSpec, max_steps: int = 500) -> SolveResult:
     """Solve a scene with BFS over symbolic world state."""
     initial_world = World(spec)
     if initial_world.success:
-        return SolveResult(success=True, actions=[], events=list(initial_world.event_log), steps=0)
+        verification = verify(initial_world, spec.goal)
+        return SolveResult(
+            success=verification.success,
+            actions=[],
+            events=verification.events,
+            steps=0,
+            failure_reason=verification.failure_reason,
+            goal=verification.goal,
+        )
 
     queue: deque[tuple[World, list[Action]]] = deque([(initial_world, [])])
     visited = {initial_world.state_key()}
@@ -47,20 +57,25 @@ def solve_scene(spec: SceneSpec, max_steps: int = 500) -> SolveResult:
 
             next_path = [*path, action]
             if candidate.success:
+                verification = verify(candidate, spec.goal)
                 return SolveResult(
-                    success=True,
+                    success=verification.success,
                     actions=[step.value for step in next_path],
-                    events=list(candidate.event_log),
+                    events=verification.events,
                     steps=len(next_path),
+                    failure_reason=verification.failure_reason,
+                    goal=verification.goal,
                 )
 
             visited.add(after_key)
             queue.append((candidate, next_path))
 
+    verification = verify(initial_world, spec.goal)
     return SolveResult(
         success=False,
         steps=max_steps,
         failure_reason="No plan found within max_steps",
+        goal=verification.goal,
     )
 
 

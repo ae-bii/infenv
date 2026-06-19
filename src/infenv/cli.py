@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Events:")
             for event in result.events:
                 print(f"- {event}")
+            print("Verifier: passed")
         else:
             print("FAILURE")
             if result.failure_reason is not None:
