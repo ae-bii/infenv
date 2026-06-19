@@ -24,6 +24,10 @@ UV_CACHE_DIR=.uv-cache uv run python -m infenv solve --prompt "make a two-room w
 UV_CACHE_DIR=.uv-cache uv run python -m infenv batch --prompts prompts/demo_prompts.yaml --seeds 0 1 2
 ```
 
+```bash
+UV_CACHE_DIR=.uv-cache uv run python scripts/demo_policy_attachment.py
+```
+
 ## Supported prompt features
 Rooms, room counts, mazes, warehouse/apartment/lab themes, colored keys, locked doors, cans/cups, boxes, tables, goal tiles/zones, pickup goals, place-object goals, unlock-door goals, and reach-goal tasks.
 
@@ -50,6 +54,45 @@ Verifier + Trace
 
 ## Evaluation
 Batch mode runs prompt/seed grids and writes `results.json`, `summary.md`, screenshots, specs, and traces under `outputs/batch_<timestamp>/`. Reported metrics include `num_prompts`, `num_worlds`, parse success rate, validation success rate, solve success rate, average steps, and failure reasons.
+
+## Policy attachment
+InfEnv separates environment generation from policy execution.
+
+The generation agent converts natural language into a validated `SceneSpec`. Once compiled, that `SceneSpec` becomes an `InfEnv` runtime exposing:
+
+- `reset()`
+- `step(action)`
+- `render(mode)`
+- `close()`
+
+Policies attach only to this runtime interface. They receive observations and return actions. The same generated scene can be controlled by:
+
+- a human keyboard player
+- a symbolic planner
+- a random policy
+- an LLM policy using text observations
+- a vision policy using RGB frames
+- a future 3D controller policy
+
+For compatibility with controller-style policies, InfEnv includes adapters that map 2D controller outputs to grid actions. In a future 3D backend, the same policy runner can pass rendered frames to a mounted policy and apply controller-style actions such as move forward, move backward, move left, move right, mouse delta X, and mouse delta Y.
+
+```text
+Prompt
+  ↓
+Scene Generator / LLM
+  ↓
+SceneSpec JSON
+  ↓
+Validator
+  ↓
+InfEnv Runtime: reset / step / render
+  ↓
+PolicyRunner
+  ↓
+Policy: human / scripted / LLM / vision / replay
+  ↓
+Verifier + rewards + trace
+```
 
 ## Limitations
 This is a 2D gridworld harness, not a physics simulator. The parser is mostly deterministic with an optional LLM adapter. The solver is symbolic BFS rather than a learned policy. Prompt coverage is intentionally narrow and constrained to supported mechanics.
