@@ -5,7 +5,9 @@ from typing import Any
 
 from infenv.cli import main
 from infenv import parser
+from infenv.parser import TaskRequest
 from infenv.parser import parse_prompt, parse_prompt_with_llm
+from infenv.parser import parse_task_request
 
 
 def test_parse_prompt_handles_two_room_warehouse_prompt() -> None:
@@ -111,6 +113,39 @@ def test_parse_prompt_handles_place_object_goal() -> None:
     assert any(obj.type == "goal" for obj in request.objects)
     assert request.goal.type == "place_object"
     assert request.goal.required_item_type == "box"
+
+
+def test_parse_task_request_maps_legacy_prompt_to_goal_expr() -> None:
+    request = parse_task_request(
+        "make a warehouse with a red locked door, a red key in the first room, "
+        "and a can on a table. Goal: pick up the can.",
+        seed=7,
+    )
+
+    assert isinstance(request, TaskRequest)
+    assert request.template == "warehouse"
+    assert request.mission.startswith("make a warehouse")
+    assert request.colors == ["red"]
+    assert set(request.object_types) == {"key", "can", "table"}
+    assert request.goal_expr is not None
+    assert request.goal_expr.kind == "predicate"
+    assert request.goal_expr.predicate == "picked_up"
+    assert request.goal_expr.args["object"] == "can"
+
+
+def test_scene_request_to_task_request_round_trips_via_mission_prompt() -> None:
+    prompt = (
+        "make a warehouse with a red locked door, a red key in the first room, "
+        "and a can on a table. Goal: pick up the can."
+    )
+    scene_request = parse_prompt(prompt, seed=7)
+
+    task_request = scene_request.to_task_request(mission=prompt)
+    round_tripped = task_request.to_scene_request()
+
+    assert task_request.mission == prompt
+    assert task_request.goal_expr is not None
+    assert round_tripped.model_dump() == scene_request.model_dump()
 
 
 def test_parse_cli_prints_json(capsys) -> None:

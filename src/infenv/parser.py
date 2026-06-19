@@ -9,13 +9,14 @@ from enum import StrEnum
 from typing import Any, Literal
 from urllib import error, request as urllib_request
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from infenv.registry.colors import DEFAULT_COLORS
 from infenv.registry.colors import normalize_color
 from infenv.registry.objects import OBJECT_DEFS
 from infenv.openai_config import get_openai_responses_url
 from infenv.openai_config import get_openai_timeout_seconds
+from infenv.schema import GoalExpr
 from infenv.schema import GoalType
 
 
@@ -228,12 +229,85 @@ class SceneRequest(BaseModel):
     difficulty: int = 1
     seed: int = 0
 
+    def to_task_request(self, mission: str | None = None) -> "TaskRequest":
+        """Convert the legacy scene request into the richer task request."""
+        return TaskRequest.from_scene_request(self, mission=mission)
+
+
+class TaskRequest(BaseModel):
+    """Richer request model used by future template-aware parsing."""
+
+    model_config = ConfigDict(extra="forbid", use_enum_values=True)
+
+    template: str
+    width: int = 8
+    height: int = 8
+    difficulty: int = 1
+    seed: int = 0
+    mission: str
+    colors: list[str] = Field(default_factory=list)
+    object_types: list[str] = Field(default_factory=list)
+    num_rooms: int | None = None
+    num_objects: int | None = None
+    num_distractors: int = 0
+    num_obstacles: int = 0
+    requires_key: bool = False
+    has_locked_door: bool = False
+    has_lava: bool = False
+    has_dynamic_obstacles: bool = False
+    partial_observability: bool = False
+    memory: bool = False
+    goal_expr: GoalExpr | None = None
+
+    @model_validator(mode="after")
+    def normalize_task_request(self) -> "TaskRequest":
+        self.template = str(self.template).strip().lower()
+        self.mission = str(self.mission).strip()
+        self.colors = _normalize_color_list(self.colors)
+        self.object_types = _normalize_object_type_list(self.object_types)
+        return self
+
+    def to_scene_request(self) -> SceneRequest:
+        """Convert back to the legacy request model using the mission prompt."""
+        return parse_prompt_deterministic(self.mission, seed=self.seed)
+
+    @classmethod
+    def from_scene_request(
+        cls,
+        scene_request: SceneRequest,
+        mission: str | None = None,
+    ) -> "TaskRequest":
+        """Build a task request from a legacy scene request."""
+        return task_request_from_scene_request(scene_request, mission=mission)
+
+
+TASK_REQUEST_JSON_SCHEMA: dict[str, Any] = TaskRequest.model_json_schema()
+
 
 def parse_prompt(prompt: str, seed: int = 0) -> SceneRequest:
     """Parse a free-form prompt into a structured scene request."""
     if _should_use_llm_parser():
         return parse_prompt_with_llm(prompt, seed=seed)
     return parse_prompt_deterministic(prompt, seed=seed)
+
+
+def parse_task_request(prompt: str, seed: int = 0) -> TaskRequest:
+    """Parse a prompt into the richer task request representation."""
+    if _should_use_llm_parser():
+        return parse_task_request_with_llm(prompt, seed=seed)
+    return parse_task_request_deterministic(prompt, seed=seed)
+
+
+def parse_task_request_deterministic(prompt: str, seed: int = 0) -> TaskRequest:
+    """Parse a prompt into TaskRequest using the deterministic parser."""
+    return task_request_from_scene_request(
+        parse_prompt_deterministic(prompt, seed=seed), mission=prompt
+    )
+
+
+def parse_task_request_with_llm(prompt: str, seed: int = 0) -> TaskRequest:
+    """Parse a prompt into TaskRequest using the optional LLM adapter."""
+    return task_request_from_scene_request(parse_prompt_with_llm(prompt, seed=seed), mission=prompt)
 
 
 def parse_prompt_deterministic(prompt: str, seed: int = 0) -> SceneRequest:
@@ -294,6 +368,36 @@ def parse_prompt_with_llm(prompt: str, seed: int = 0) -> SceneRequest:
         return parsed.model_copy(update={"seed": seed})
     except (OSError, ValueError, json.JSONDecodeError, error.URLError):
         return parse_prompt_deterministic(prompt, seed=seed)
+
+
+def task_request_from_scene_request(
+    scene_request: SceneRequest,
+    *,
+    mission: str | None = None,
+) -> TaskRequest:
+    """Convert a legacy scene request into a richer task request."""
+    mission_text = mission if mission is not None else _summarize_scene_request(scene_request)
+    return TaskRequest(
+        template=_infer_template_name(scene_request),
+        width=scene_request.width,
+        height=scene_request.height,
+        difficulty=scene_request.difficulty,
+        seed=scene_request.seed,
+        mission=mission_text,
+        colors=_scene_request_colors(scene_request),
+        object_types=_scene_request_object_types(scene_request),
+        num_rooms=scene_request.num_rooms,
+        num_objects=len(scene_request.objects),
+        num_distractors=_scene_request_distractor_count(scene_request),
+        num_obstacles=_scene_request_obstacle_count(scene_request),
+        requires_key=_scene_request_requires_key(scene_request),
+        has_locked_door=bool(scene_request.locked_doors),
+        has_lava=any(obj.type == "lava" for obj in scene_request.objects),
+        has_dynamic_obstacles=any(obj.type == "moving_obstacle" for obj in scene_request.objects),
+        partial_observability=False,
+        memory=False,
+        goal_expr=_goal_request_to_goal_expr(scene_request.goal),
+    )
 
 
 def _should_use_llm_parser() -> bool:
@@ -760,3 +864,199 @@ def _location_hint_value(location_hint: LocationHint | str) -> str:
     if isinstance(location_hint, LocationHint):
         return location_hint.value
     return location_hint
+
+
+def _infer_template_name(scene_request: SceneRequest) -> str:
+    """Best-effort template label for a legacy request."""
+    return scene_request.family
+
+
+def _goal_request_to_goal_expr(goal: GoalRequest) -> GoalExpr | None:
+    """Map a legacy goal request to a simple compositional goal expression."""
+    goal_type = goal.type
+    if goal_type == GoalType.PICKUP:
+        target = goal.target or goal.target_type or "object"
+        return GoalExpr(kind="predicate", predicate="picked_up", args={"object": target})
+
+    if goal_type == GoalType.GOTO_OBJECT:
+        target = goal.target or goal.target_type or "object"
+        return GoalExpr(kind="predicate", predicate="adjacent", args={"object": target})
+
+    if goal_type == GoalType.GOTO_POSITION:
+        return GoalExpr(kind="predicate", predicate="at", args={"position": (0, 0)})
+
+    if goal_type == GoalType.UNLOCK_DOOR:
+        target = goal.target or goal.target_type or "door"
+        return GoalExpr(kind="predicate", predicate="unlocked", args={"object": target})
+
+    if goal_type == GoalType.REACH_GOAL:
+        target = goal.target or goal.target_type or "goal"
+        return GoalExpr(kind="predicate", predicate="reached", args={"object": target})
+
+    if goal_type == GoalType.PLACE_OBJECT:
+        required_item = goal.required_item_type or goal.target_type or goal.target or "object"
+        target = goal.target or "goal"
+        return GoalExpr(
+            kind="sequence",
+            children=[
+                GoalExpr(
+                    kind="predicate",
+                    predicate="picked_up",
+                    args={"object": required_item},
+                ),
+                GoalExpr(
+                    kind="predicate",
+                    predicate="object_on",
+                    args={"object": required_item, "target": target},
+                ),
+            ],
+        )
+
+    return None
+
+
+def _normalize_color_list(colors: list[str]) -> list[str]:
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for color in colors:
+        value = normalize_color(color)
+        if value is None or value in seen:
+            continue
+        seen.add(value)
+        normalized.append(value)
+    return normalized
+
+
+def _normalize_object_type_list(object_types: list[str]) -> list[str]:
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for object_type in object_types:
+        value = str(object_type).strip().lower()
+        value = OBJECT_ALIASES.get(value, value)
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        normalized.append(value)
+    return normalized
+
+
+def _scene_request_colors(scene_request: SceneRequest) -> list[str]:
+    colors: list[str] = []
+    seen: set[str] = set()
+    for door in scene_request.locked_doors:
+        if door.color is None:
+            continue
+        color = normalize_color(door.color)
+        if color is None or color in seen:
+            continue
+        seen.add(color)
+        colors.append(color)
+    for obj in scene_request.objects:
+        if obj.color is None:
+            continue
+        color = normalize_color(obj.color)
+        if color is None or color in seen:
+            continue
+        seen.add(color)
+        colors.append(color)
+    return colors
+
+
+def _scene_request_object_types(scene_request: SceneRequest) -> list[str]:
+    object_types: list[str] = []
+    seen: set[str] = set()
+    for obj in scene_request.objects:
+        object_type = OBJECT_ALIASES.get(obj.type, obj.type)
+        if object_type in seen:
+            continue
+        seen.add(object_type)
+        object_types.append(object_type)
+
+    goal = scene_request.goal
+    for reference in (goal.target_type, goal.required_item_type, goal.target):
+        if not reference:
+            continue
+        object_type = OBJECT_ALIASES.get(reference, reference)
+        if object_type in seen:
+            continue
+        seen.add(object_type)
+        object_types.append(object_type)
+
+    return object_types
+
+
+def _scene_request_distractor_count(scene_request: SceneRequest) -> int:
+    return sum(1 for obj in scene_request.objects if obj.type == "distractor")
+
+
+def _scene_request_obstacle_count(scene_request: SceneRequest) -> int:
+    obstacle_types = {"lava", "water", "moving_obstacle"}
+    return sum(1 for obj in scene_request.objects if obj.type in obstacle_types)
+
+
+def _scene_request_requires_key(scene_request: SceneRequest) -> bool:
+    if scene_request.locked_doors:
+        return True
+    return scene_request.goal.type == GoalType.UNLOCK_DOOR
+
+
+def _summarize_scene_request(scene_request: SceneRequest) -> str:
+    parts: list[str] = []
+    room_label = f"{scene_request.num_rooms}-room " if scene_request.num_rooms > 1 else ""
+    parts.append(f"make a {room_label}{scene_request.family}".strip())
+
+    details: list[str] = []
+    for door in scene_request.locked_doors:
+        descriptor = []
+        if door.color:
+            descriptor.append(door.color)
+        if door.locked:
+            descriptor.append("locked")
+        descriptor.append("door")
+        details.append(" ".join(descriptor))
+
+    for obj in scene_request.objects:
+        details.append(_describe_object_request(obj.type, obj.color, obj.on))
+
+    if details:
+        parts.append("with " + ", ".join(details))
+
+    parts.append(f"Goal: {_summarize_goal_request(scene_request.goal)}")
+    return ". ".join(part for part in parts if part)
+
+
+def _describe_object_request(
+    object_type: str,
+    color: str | None,
+    on: str | None,
+) -> str:
+    parts: list[str] = []
+    if color:
+        parts.append(color)
+    if object_type == "goal":
+        parts.append("goal tile")
+    else:
+        parts.append(object_type.replace("_", " "))
+    if on is not None:
+        parts.append(f"on {on.replace('_', ' ')}")
+    return " ".join(parts)
+
+
+def _summarize_goal_request(goal: GoalRequest) -> str:
+    goal_type = goal.type
+    if goal_type == GoalType.PICKUP:
+        target = goal.target_type or goal.target or "object"
+        return f"pick up the {target.replace('_', ' ')}"
+    if goal_type == GoalType.REACH_GOAL:
+        return "reach the goal"
+    if goal_type == GoalType.UNLOCK_DOOR:
+        target = goal.target or goal.target_type or "door"
+        return f"unlock the {target.replace('_', ' ')}"
+    if goal_type == GoalType.GOTO_OBJECT:
+        target = goal.target_type or goal.target or "object"
+        return f"go to the {target.replace('_', ' ')}"
+    if goal_type == GoalType.PLACE_OBJECT:
+        item = goal.required_item_type or goal.target_type or goal.target or "object"
+        target = goal.target or "goal"
+        return f"place the {item.replace('_', ' ')} on the {target.replace('_', ' ')}"
+    return str(getattr(goal_type, "value", goal_type))
