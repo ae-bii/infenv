@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from infenv.cli import main
-from infenv.parser import parse_prompt
+from infenv import parser
+from infenv.parser import parse_prompt, parse_prompt_with_llm
 
 
 def test_parse_prompt_handles_two_room_warehouse_prompt() -> None:
@@ -77,3 +79,80 @@ def test_parse_cli_prints_json(capsys) -> None:
     assert payload["family"] == "warehouse"
     assert payload["num_rooms"] == 2
     assert payload["locked_doors"][0]["color"] == "red"
+
+
+def test_parse_prompt_llm_falls_back_without_env(monkeypatch) -> None:
+    monkeypatch.delenv("INFENV_USE_LLM", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    request = parse_prompt_with_llm(
+        "make a small apartment where the agent must pick up a cup from a table.",
+        seed=9,
+    )
+
+    assert request.seed == 9
+    assert request.goal.type == "pickup"
+    assert request.theme == "apartment"
+
+
+def test_parse_prompt_uses_llm_adapter_when_enabled(monkeypatch) -> None:
+    monkeypatch.setenv("INFENV_USE_LLM", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def fake_openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, object]:
+        assert api_key == "test-key"
+        assert payload["model"] == parser.DEFAULT_LLM_MODEL
+        assert payload["input"][0]["content"] == parser.LLM_PARSE_SYSTEM_PROMPT
+        return {
+            "output_text": json.dumps(
+                {
+                    "family": "maze",
+                    "width": 20,
+                    "height": 20,
+                    "num_rooms": 1,
+                    "locked_doors": [
+                        {
+                            "color": "blue",
+                            "locked": True,
+                            "location_hint": "behind_door",
+                        }
+                    ],
+                    "objects": [
+                        {
+                            "type": "key",
+                            "color": "blue",
+                            "location_hint": "any",
+                            "on": None,
+                            "pickup": True,
+                        },
+                        {
+                            "type": "goal",
+                            "color": None,
+                            "location_hint": "behind_door",
+                            "on": None,
+                            "pickup": False,
+                        },
+                    ],
+                    "goal": {
+                        "type": "reach_goal",
+                        "target": "goal",
+                        "target_type": "goal",
+                        "required_item_type": None,
+                    },
+                    "theme": "maze",
+                    "difficulty": 3,
+                    "seed": 123,
+                }
+            )
+        }
+
+    monkeypatch.setattr(parser, "_openai_parse_request", fake_openai_parse_request)
+
+    request = parse_prompt(
+        "generate a maze with a blue key, a locked blue door, and a goal tile behind the door.",
+        seed=11,
+    )
+
+    assert request.family == "maze"
+    assert request.goal.type == "reach_goal"
+    assert request.seed == 11

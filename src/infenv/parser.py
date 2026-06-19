@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
+from urllib import error, request as urllib_request
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +32,127 @@ OBJECT_ALIASES = {
     "cup": "can",
     "goal tile": "goal",
     "goal zone": "goal",
+}
+
+LLM_PARSE_SYSTEM_PROMPT = """You translate user environment commands into a constrained JSON scene request.
+Do not invent unsupported mechanics.
+Valid families: rooms, maze, warehouse.
+Valid colors: red, blue, green, yellow.
+Valid goals: pickup, reach_goal, unlock_door, goto_object, place_object.
+Return only JSON."""
+LLM_PARSE_URL = "https://api.openai.com/v1/responses"
+DEFAULT_LLM_MODEL = "gpt-4o-mini"
+SCENE_REQUEST_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "family": {
+            "type": "string",
+            "enum": ["rooms", "maze", "warehouse"],
+        },
+        "width": {"type": "integer"},
+        "height": {"type": "integer"},
+        "num_rooms": {"type": "integer"},
+        "locked_doors": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "color": {
+                        "anyOf": [
+                            {"type": "string", "enum": ["red", "blue", "green", "yellow"]},
+                            {"type": "null"},
+                        ]
+                    },
+                    "locked": {"type": "boolean"},
+                    "location_hint": {
+                        "type": "string",
+                        "enum": ["any", "first_room", "second_room", "third_room", "behind_door"],
+                    },
+                },
+                "required": ["color", "locked", "location_hint"],
+            },
+        },
+        "objects": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "type": {"type": "string"},
+                    "color": {
+                        "anyOf": [
+                            {"type": "string", "enum": ["red", "blue", "green", "yellow"]},
+                            {"type": "null"},
+                        ]
+                    },
+                    "location_hint": {
+                        "type": "string",
+                        "enum": ["any", "first_room", "second_room", "third_room", "behind_door"],
+                    },
+                    "on": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "null"},
+                        ]
+                    },
+                    "pickup": {"type": "boolean"},
+                },
+                "required": ["type", "color", "location_hint", "on", "pickup"],
+            },
+        },
+        "goal": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "pickup",
+                        "reach_goal",
+                        "unlock_door",
+                        "goto_object",
+                        "place_object",
+                    ],
+                },
+                "target": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "null"},
+                    ]
+                },
+                "target_type": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "null"},
+                    ]
+                },
+                "required_item_type": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "null"},
+                    ]
+                },
+            },
+            "required": ["type", "target", "target_type", "required_item_type"],
+        },
+        "theme": {"type": "string"},
+        "difficulty": {"type": "integer"},
+        "seed": {"type": "integer"},
+    },
+    "required": [
+        "family",
+        "width",
+        "height",
+        "num_rooms",
+        "locked_doors",
+        "objects",
+        "goal",
+        "theme",
+        "difficulty",
+        "seed",
+    ],
 }
 
 
@@ -103,6 +227,13 @@ class SceneRequest(BaseModel):
 
 def parse_prompt(prompt: str, seed: int = 0) -> SceneRequest:
     """Parse a free-form prompt into a structured scene request."""
+    if _should_use_llm_parser():
+        return parse_prompt_with_llm(prompt, seed=seed)
+    return parse_prompt_deterministic(prompt, seed=seed)
+
+
+def parse_prompt_deterministic(prompt: str, seed: int = 0) -> SceneRequest:
+    """Parse a free-form prompt into a structured scene request deterministically."""
     normalized = _normalize_prompt(prompt)
     family = _detect_family(normalized)
     width, height = _detect_size(normalized, family)
@@ -128,6 +259,85 @@ def parse_prompt(prompt: str, seed: int = 0) -> SceneRequest:
         difficulty=difficulty,
         seed=seed,
     )
+
+
+def parse_prompt_with_llm(prompt: str, seed: int = 0) -> SceneRequest:
+    """Parse a prompt with the optional LLM adapter, falling back when unavailable."""
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if os.environ.get("INFENV_USE_LLM") != "1" or not api_key:
+        return parse_prompt_deterministic(prompt, seed=seed)
+
+    payload = {
+        "model": os.environ.get("INFENV_LLM_MODEL", DEFAULT_LLM_MODEL),
+        "input": [
+            {"role": "system", "content": LLM_PARSE_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": f"seed={seed}\nprompt={prompt}",
+            },
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "strict": True,
+                "name": "scene_request",
+                "schema": SCENE_REQUEST_JSON_SCHEMA,
+            }
+        },
+    }
+
+    try:
+        response_payload = _openai_parse_request(payload, api_key)
+        parsed = SceneRequest.model_validate_json(_extract_output_text(response_payload))
+        return parsed.model_copy(update={"seed": seed})
+    except (OSError, ValueError, json.JSONDecodeError, error.URLError):
+        return parse_prompt_deterministic(prompt, seed=seed)
+
+
+def _should_use_llm_parser() -> bool:
+    return os.environ.get("INFENV_USE_LLM") == "1" and bool(os.environ.get("OPENAI_API_KEY"))
+
+
+def _openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, Any]:
+    body = json.dumps(payload).encode("utf-8")
+    http_request = urllib_request.Request(
+        LLM_PARSE_URL,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib_request.urlopen(http_request, timeout=30) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _extract_output_text(response_payload: dict[str, Any]) -> str:
+    output_text = response_payload.get("output_text")
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text
+
+    output_items = response_payload.get("output", [])
+    if not isinstance(output_items, list):
+        raise ValueError("OpenAI response payload is missing text output")
+
+    parts: list[str] = []
+    for item in output_items:
+        if not isinstance(item, dict):
+            continue
+        for content in item.get("content", []):
+            if not isinstance(content, dict):
+                continue
+            text_value = content.get("text")
+            if isinstance(text_value, str):
+                parts.append(text_value)
+            elif isinstance(text_value, dict) and isinstance(text_value.get("value"), str):
+                parts.append(text_value["value"])
+
+    if parts:
+        return "".join(parts)
+    raise ValueError("OpenAI response payload did not contain structured text output")
 
 
 def _normalize_prompt(prompt: str) -> str:
