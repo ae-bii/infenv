@@ -50,12 +50,6 @@ PICKUPABLE_OBJECT_TYPES: tuple[str, ...] = ("key", "can", "cup", "box", "ball")
 
 DEFAULT_MAZE_COLORS = DEFAULT_COLORS
 
-LLM_PARSE_SYSTEM_PROMPT = """You translate user environment commands into a constrained JSON scene request.
-Do not invent unsupported mechanics.
-Valid families: rooms, maze, warehouse.
-Valid colors: open strings; preferred palette: red, blue, green, yellow, purple, grey, orange, brown, pink, white, black.
-Valid goals: pickup, reach_goal, unlock_door, goto_object, place_object.
-Return only JSON."""
 TASK_REQUEST_LLM_SYSTEM_PROMPT = """You translate natural-language environment requests into a MiniGrid-style TaskRequest JSON.
 
 You may choose one template from:
@@ -86,6 +80,7 @@ Return only JSON. Do not include commentary.
 Prefer solvable tasks.
 Set difficulty from 1 to 5.
 Use num_distractors and num_obstacles for clutter."""
+LLM_PARSE_SYSTEM_PROMPT = TASK_REQUEST_LLM_SYSTEM_PROMPT
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 SCENE_REQUEST_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -357,14 +352,8 @@ def parse_task_request_with_llm(prompt: str, seed: int = 0) -> TaskRequest:
 
     try:
         response_payload = _openai_parse_request(payload, api_key)
-        raw_text = _extract_output_text(response_payload)
-        parsed_payload = json.loads(raw_text)
-        if not isinstance(parsed_payload, dict):
-            raise ValueError("TaskRequest payload must be a JSON object")
-        parsed_payload.setdefault("seed", seed)
-        parsed_payload.setdefault("mission", prompt)
-        request = TaskRequest.model_validate(parsed_payload)
-        return request.model_copy(update={"seed": seed, "mission": prompt})
+        parsed_payload = _parse_llm_json_payload(response_payload)
+        return _task_request_payload_to_request(parsed_payload, prompt=prompt, seed=seed)
     except (
         OSError,
         ValueError,
@@ -415,23 +404,28 @@ def parse_prompt_with_llm(prompt: str, seed: int = 0) -> SceneRequest:
 
     payload = {
         "model": os.environ.get("INFENV_LLM_MODEL", DEFAULT_LLM_MODEL),
-        "instructions": LLM_PARSE_SYSTEM_PROMPT,
+        "instructions": TASK_REQUEST_LLM_SYSTEM_PROMPT,
         "input": f"seed={seed}\nprompt={prompt}",
         "text": {
             "format": {
                 "type": "json_schema",
                 "strict": True,
-                "name": "scene_request",
-                "schema": SCENE_REQUEST_JSON_SCHEMA,
+                "name": "task_request",
+                "schema": TASK_REQUEST_JSON_SCHEMA,
             }
         },
     }
 
     try:
         response_payload = _openai_parse_request(payload, api_key)
-        parsed = SceneRequest.model_validate_json(_extract_output_text(response_payload))
-        return parsed.model_copy(update={"seed": seed})
-    except (OSError, ValueError, json.JSONDecodeError, error.URLError):
+        parsed_payload = _parse_llm_json_payload(response_payload)
+        if "template" in parsed_payload:
+            return _task_request_payload_to_scene_request(parsed_payload, prompt=prompt, seed=seed)
+        if "family" in parsed_payload:
+            parsed = SceneRequest.model_validate(parsed_payload)
+            return parsed.model_copy(update={"seed": seed})
+        raise ValueError("OpenAI response payload did not contain a task or scene request")
+    except (OSError, ValueError, ValidationError, json.JSONDecodeError, error.URLError):
         return parse_prompt_deterministic(prompt, seed=seed)
 
 
@@ -512,6 +506,37 @@ def _extract_output_text(response_payload: dict[str, Any]) -> str:
     if parts:
         return "".join(parts)
     raise ValueError("OpenAI response payload did not contain structured text output")
+
+
+def _parse_llm_json_payload(response_payload: dict[str, Any]) -> dict[str, Any]:
+    raw_text = _extract_output_text(response_payload)
+    parsed_payload = json.loads(raw_text)
+    if not isinstance(parsed_payload, dict):
+        raise ValueError("OpenAI response payload must be a JSON object")
+    return parsed_payload
+
+
+def _task_request_payload_to_request(
+    parsed_payload: dict[str, Any],
+    *,
+    prompt: str,
+    seed: int,
+) -> TaskRequest:
+    payload = dict(parsed_payload)
+    payload.setdefault("seed", seed)
+    payload.setdefault("mission", prompt)
+    request = TaskRequest.model_validate(payload)
+    return request.model_copy(update={"seed": seed, "mission": prompt})
+
+
+def _task_request_payload_to_scene_request(
+    parsed_payload: dict[str, Any],
+    *,
+    prompt: str,
+    seed: int,
+) -> SceneRequest:
+    task_request = _task_request_payload_to_request(parsed_payload, prompt=prompt, seed=seed)
+    return task_request.to_scene_request()
 
 
 def _normalize_prompt(prompt: str) -> str:
