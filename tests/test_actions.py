@@ -5,7 +5,6 @@ from infenv.actions import (
     Controller3DAction,
     GridAction,
     controller_2d_to_grid,
-    controller_3d_to_grid_stub,
     normalize_action,
 )
 

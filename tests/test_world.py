@@ -3,6 +3,13 @@ from __future__ import annotations
 from infenv.cli import main
 from infenv.generator import generate_scene
 from infenv.parser import parse_prompt
+from infenv.schema import AgentSpec
+from infenv.schema import EntityType
+from infenv.schema import GoalSpec
+from infenv.schema import GoalType
+from infenv.schema import ObjectSpec
+from infenv.schema import RoomSpec
+from infenv.schema import SceneSpec
 from infenv.world import Action, World
 
 
@@ -64,6 +71,74 @@ def test_world_picks_up_can_from_table_after_unlocking_door() -> None:
     assert can.id in world.inventory
     assert world.success is True
     assert world.done is True
+    assert any(event.startswith("entered_room:room_2") for event in world.event_log)
+    assert world.event_log.count("goal_success") == 1
+
+
+def test_world_records_reached_target_when_goto_object_succeeds() -> None:
+    scene = SceneSpec(
+        name="goto_object_scene",
+        seed=0,
+        width=8,
+        height=8,
+        theme="warehouse",
+        rooms=[RoomSpec(id="room_1", rect=(1, 1, 6, 6))],
+        doors=[],
+        objects=[
+            ObjectSpec(
+                id="box_1",
+                type=EntityType.BOX,
+                position=(4, 3),
+                pickup=True,
+            )
+        ],
+        agent=AgentSpec(position=(2, 3), inventory=[]),
+        goal=GoalSpec(type=GoalType.GOTO_OBJECT, target="box_1"),
+    )
+    world = World(scene)
+
+    world.step(Action.RIGHT)
+
+    assert world.success is True
+    assert "reached:box_1" in world.event_log
+    assert world.event_log.count("goal_success") == 1
+
+
+def test_world_records_placed_target_when_place_object_succeeds() -> None:
+    scene = SceneSpec(
+        name="place_object_scene",
+        seed=0,
+        width=8,
+        height=8,
+        theme="warehouse",
+        rooms=[RoomSpec(id="room_1", rect=(1, 1, 6, 6))],
+        doors=[],
+        objects=[
+            ObjectSpec(
+                id="can_1",
+                type=EntityType.CAN,
+                position=(2, 3),
+                pickup=True,
+            ),
+            ObjectSpec(
+                id="goal_1",
+                type=EntityType.GOAL,
+                position=(4, 3),
+            ),
+        ],
+        agent=AgentSpec(position=(2, 2), inventory=[]),
+        goal=GoalSpec(type=GoalType.PLACE_OBJECT, target="goal_1", required_item="can_1"),
+    )
+    world = World(scene)
+
+    world.step(Action.DOWN)
+    world.step(Action.PICKUP)
+    _move_to(world, 4, 3)
+    world.step(Action.DROP)
+
+    assert world.success is True
+    assert "placed:can_1:goal_1" in world.event_log
+    assert world.event_log.count("goal_success") == 1
 
 
 def test_world_observe_and_render_ascii_include_runtime_state() -> None:

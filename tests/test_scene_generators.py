@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from infenv.cli import main
 from infenv.generators import DeterministicSceneGenerator
 from infenv.generators import LLMSceneGenerator
+from infenv.generators import LLMSpecSceneGenerator
 from infenv.generator import generate_scene
 from infenv.parser import parse_prompt_deterministic
 
@@ -36,6 +39,27 @@ def test_llm_scene_generator_mock_falls_back_to_deterministic_scene() -> None:
     )
 
 
+def test_llm_scene_generator_rejects_unknown_provider() -> None:
+    with pytest.raises(ValueError, match="unsupported LLM provider"):
+        LLMSceneGenerator(provider="bogus")
+
+
+def test_llm_spec_scene_generator_mock_falls_back_to_deterministic_scene() -> None:
+    generator = LLMSpecSceneGenerator(provider="mock", seed=2)
+
+    scene = generator(PROMPT)
+
+    assert (
+        scene.model_dump()
+        == generate_scene(parse_prompt_deterministic(PROMPT, seed=2)).model_dump()
+    )
+
+
+def test_llm_spec_scene_generator_rejects_unknown_provider() -> None:
+    with pytest.raises(ValueError, match="unsupported LLM provider"):
+        LLMSpecSceneGenerator(provider="bogus")
+
+
 def test_generate_cli_supports_llm_generator_mock(tmp_path: Path, capsys) -> None:
     save_dir = tmp_path / "llm_generate"
 
@@ -48,6 +72,39 @@ def test_generate_cli_supports_llm_generator_mock(tmp_path: Path, capsys) -> Non
             "2",
             "--generator",
             "llm",
+            "--llm-provider",
+            "mock",
+            "--json",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    payload = json.loads("\n".join(lines[:-2]))
+
+    assert exit_code == 0
+    assert payload["seed"] == 2
+    assert lines[-2] == f"spec: {save_dir / 'spec.json'}"
+    assert lines[-1] == f"preview: {save_dir / 'preview.png'}"
+    assert (save_dir / "spec.json").exists()
+    assert (save_dir / "preview.png").exists()
+
+
+def test_generate_cli_supports_llm_spec_generator_mock(tmp_path: Path, capsys) -> None:
+    save_dir = tmp_path / "llm_spec_generate"
+
+    exit_code = main(
+        [
+            "generate",
+            "--prompt",
+            PROMPT,
+            "--seed",
+            "2",
+            "--generator",
+            "llm-spec",
             "--llm-provider",
             "mock",
             "--json",

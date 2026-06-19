@@ -12,6 +12,7 @@ from infenv.env import InfEnv
 from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.generators import DeterministicSceneGenerator
 from infenv.generators import LLMSceneGenerator
+from infenv.generators import LLMSpecSceneGenerator
 from infenv.parser import parse_prompt
 from infenv.policies import KeyboardPolicy
 from infenv.policies import LLMPolicy
@@ -60,12 +61,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     generate_parser.add_argument(
         "--generator",
-        choices=["deterministic", "llm"],
+        choices=["deterministic", "llm", "llm-spec"],
         default="deterministic",
         help="Scene generator backend",
     )
     generate_parser.add_argument(
         "--llm-provider",
+        choices=["mock", "openai"],
         default="mock",
         help="LLM provider for llm generator",
     )
@@ -145,6 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     batch_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
     batch_parser.add_argument(
         "--llm-provider",
+        choices=["mock", "openai"],
         default="mock",
         help="LLM provider for llm policy",
     )
@@ -159,7 +162,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     run_parser = subparsers.add_parser("run", help="Run a policy in the standard InfEnv wrapper")
-    run_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    run_scene_group = run_parser.add_mutually_exclusive_group(required=True)
+    run_scene_group.add_argument("--prompt", help="Input prompt to parse")
+    run_scene_group.add_argument("--scene", type=Path, help="Path to a saved scene spec")
     run_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
     run_parser.add_argument("--policy", default="random", help="Policy name to run")
     run_parser.add_argument("--obs-mode", default="symbolic", help="Observation mode")
@@ -169,6 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--trace", type=Path, default=None, help="Replay trace path")
     run_parser.add_argument(
         "--llm-provider",
+        choices=["mock", "openai"],
         default="mock",
         help="LLM provider for llm policy",
     )
@@ -201,6 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
     record_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
     record_parser.add_argument(
         "--llm-provider",
+        choices=["mock", "openai"],
         default="mock",
         help="LLM provider for llm policy",
     )
@@ -348,7 +355,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
-        scene = _build_scene(args.prompt, args.seed)
+        scene = (
+            _load_scene_spec(args.scene)
+            if args.scene is not None
+            else _build_scene(args.prompt, args.seed)
+        )
         try:
             policy = _make_policy(args.policy, args, trace_path=args.trace)
         except ValueError as exc:
@@ -468,6 +479,8 @@ def _build_scene(prompt: str, seed: int) -> SceneSpec:
 def _make_scene_generator(args):
     if args.generator == "llm":
         return LLMSceneGenerator(provider=args.llm_provider, model=args.model, seed=args.seed)
+    if args.generator == "llm-spec":
+        return LLMSpecSceneGenerator(provider=args.llm_provider, model=args.model, seed=args.seed)
     return DeterministicSceneGenerator(seed=args.seed)
 
 

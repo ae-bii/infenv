@@ -33,7 +33,6 @@ def test_unlock_goal_succeeds_only_after_unlock() -> None:
             seed=3,
         )
     )
-    world = World(scene)
     result = solve_scene(scene)
 
     assert result.success is True

@@ -42,6 +42,10 @@ def _dense_reward(world: World, goal: GoalSpec, events: Sequence[str]) -> float:
         reward += 0.1
     if _entered_goal_room(world, goal, events):
         reward += 0.2
+    if _reached_target(world, goal, events):
+        reward += 0.3
+    if _placed_target(world, goal, events):
+        reward += 0.4
     if world.success:
         reward += 1.0
 
@@ -54,6 +58,10 @@ def _event_reward(world: World, goal: GoalSpec, events: Sequence[str]) -> dict[s
             any(event.startswith("picked_up:") and _picked_up_key(world, event) for event in events)
         ),
         "unlocked_door": int(any(event.startswith("unlocked:") for event in events)),
+        "opened_door": int(any(event.startswith("opened:") for event in events)),
+        "entered_goal_room": int(_entered_goal_room(world, goal, events)),
+        "reached_target": int(_reached_target(world, goal, events)),
+        "placed_target": int(_placed_target(world, goal, events)),
         "picked_up_target": int(_picked_up_target(world, goal, events)),
         "goal_success": int(world.success),
     }
@@ -78,6 +86,20 @@ def _entered_goal_room(world: World, goal: GoalSpec, events: Sequence[str]) -> b
     if room_id is None:
         return False
     return f"entered_room:{room_id}" in events
+
+
+def _reached_target(world: World, goal: GoalSpec, events: Sequence[str]) -> bool:
+    if goal.type != GoalType.GOTO_OBJECT or goal.target is None:
+        return False
+    return f"reached:{goal.target}" in events
+
+
+def _placed_target(world: World, goal: GoalSpec, events: Sequence[str]) -> bool:
+    if goal.type != GoalType.PLACE_OBJECT:
+        return False
+    if goal.required_item is None or goal.target is None:
+        return False
+    return f"placed:{goal.required_item}:{goal.target}" in events
 
 
 def _goal_room_id(world: World, goal: GoalSpec) -> str | None:

@@ -13,19 +13,34 @@ uv sync
 
 ## Quick demos
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv generate --prompt "make a two-room warehouse with a red locked door, a red key in the first room, and a can on a table in the second room. Goal: pick up the can." --seed 2
+UV_CACHE_DIR=.uv-cache uv run python -m infenv generate --prompt "make a two-room warehouse with a red locked door, a red key in the first room, and a can on a table in the second room. Goal: pick up the can." --seed 2 --render --save-dir outputs/demo
 ```
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv solve --prompt "make a two-room warehouse with a red locked door, a red key in the first room, and a can on a table in the second room. Goal: pick up the can." --seed 2
+UV_CACHE_DIR=.uv-cache uv run python -m infenv run --scene outputs/demo/spec.json --policy scripted --obs-mode symbolic --save-dir outputs/scripted_demo --json
 ```
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv batch --prompts prompts/demo_prompts.yaml --seeds 0 1 2
+UV_CACHE_DIR=.uv-cache uv run python -m infenv run --scene outputs/demo/spec.json --policy vision_stub --obs-mode rgb --save-frames --save-dir outputs/vision_demo
 ```
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python scripts/demo_policy_attachment.py
+UV_CACHE_DIR=.uv-cache uv run python -m infenv replay --scene outputs/demo/spec.json --trace outputs/scripted_demo/trace.json --render
+```
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python scripts/reviewer_demo.py
+```
+
+## Optional LLM
+```bash
+UV_CACHE_DIR=.uv-cache uv sync --extra llm
+```
+
+Then use the OpenAI-backed generator mode:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv generate --generator llm-spec --llm-provider openai --prompt "make a maze with a blue key, locked blue door, and goal tile behind the door" --seed 2
 ```
 
 ## Supported prompt features

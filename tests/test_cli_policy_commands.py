@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 
 from infenv.cli import main
+from infenv.generator import generate_scene
+from infenv.parser import parse_prompt
 
 
 PROMPT = (
@@ -108,3 +110,38 @@ def test_record_cli_writes_episode_artifacts(tmp_path: Path, capsys) -> None:
         assert (episode_dir / "trace.json").exists()
         assert (episode_dir / "events.json").exists()
         assert (episode_dir / "summary.json").exists()
+
+
+def test_run_cli_accepts_saved_scene(tmp_path: Path, capsys) -> None:
+    scene = generate_scene(
+        parse_prompt(
+            PROMPT,
+            seed=2,
+        )
+    )
+    scene_path = tmp_path / "scene.json"
+    scene_path.write_text(scene.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    save_dir = tmp_path / "run_scene"
+
+    exit_code = main(
+        [
+            "run",
+            "--scene",
+            str(scene_path),
+            "--policy",
+            "scripted",
+            "--max-steps",
+            "50",
+            "--save-dir",
+            str(save_dir),
+            "--json",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    payload = json.loads(output)
+
+    assert exit_code == 0
+    assert payload["success"] is True
+    assert (save_dir / "scene_spec.json").exists()
+    assert (save_dir / "trace.json").exists()

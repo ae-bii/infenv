@@ -20,6 +20,9 @@ class TraceEntry(TypedDict):
     action: str
     reward: float | dict[str, int]
     events: list[str]
+    new_events: list[str]
+    verifier_events: list[str]
+    new_verifier_events: list[str]
     success: bool
     agent_position: tuple[int, int] | None
     inventory: list[str]
@@ -87,6 +90,9 @@ class PolicyRunner:
                     "action": serialize_action(action),
                     "reward": reward,
                     "events": list(info.get("events", [])),
+                    "new_events": list(info.get("new_events", [])),
+                    "verifier_events": list(info.get("verifier_events", [])),
+                    "new_verifier_events": list(info.get("new_verifier_events", [])),
                     "success": bool(info.get("success", False)),
                     "agent_position": info.get("agent_position"),
                     "inventory": list(info.get("inventory", [])),

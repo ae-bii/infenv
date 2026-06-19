@@ -21,6 +21,7 @@ VALID_ACTIONS: tuple[GridActionName, ...] = (
     "TOGGLE",
     "WAIT",
 )
+SUPPORTED_PROVIDERS = {"mock", "openai"}
 
 
 def parse_action(text: str) -> GridAction:
@@ -42,7 +43,11 @@ class LLMPolicy(Policy):
         mock_response: str = "WAIT",
         client: Any | None = None,
     ):
-        self.provider = provider
+        normalized_provider = provider.strip().lower()
+        if normalized_provider not in SUPPORTED_PROVIDERS:
+            msg = f"unsupported LLM provider: {provider}"
+            raise ValueError(msg)
+        self.provider = normalized_provider
         self.model = model
         self.mock_response = mock_response
         self.client = client

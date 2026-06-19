@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from dataclasses import field
 
 import pygame
 import numpy as np
@@ -38,6 +39,51 @@ class PlaySessionResult:
     events: list[str]
 
 
+@dataclass
+class HumanViewer:
+    """Persistent viewer for an existing world instance."""
+
+    world: World
+    prompt: str
+    headless: bool = False
+    _screen: pygame.Surface | None = field(init=False, default=None, repr=False)
+    _font: pygame.font.Font | None = field(init=False, default=None, repr=False)
+    _small_font: pygame.font.Font | None = field(init=False, default=None, repr=False)
+    _closed: bool = field(init=False, default=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.headless and "SDL_VIDEODRIVER" not in os.environ:
+            os.environ["SDL_VIDEODRIVER"] = "dummy"
+        pygame.init()
+        pygame.font.init()
+        window_size = (self.world.spec.width * TILE, self.world.spec.height * TILE + HUD_HEIGHT)
+        self._screen = pygame.display.set_mode(window_size)
+        pygame.display.set_caption("infenv")
+        self._font = pygame.font.SysFont(None, 22)
+        self._small_font = pygame.font.SysFont(None, 18)
+
+    def set_world(self, world: World) -> None:
+        """Update the world reference being displayed."""
+        self.world = world
+
+    def render(self) -> None:
+        """Draw the current world state to the window."""
+        if self._closed or self._screen is None or self._font is None or self._small_font is None:
+            return
+        pygame.event.pump()
+        _draw_world(self._screen, self.world, self.prompt, self._font, self._small_font)
+        pygame.display.flip()
+
+    def close(self) -> None:
+        """Close the underlying Pygame resources."""
+        if self._closed:
+            return
+        pygame.display.quit()
+        pygame.font.quit()
+        pygame.quit()
+        self._closed = True
+
+
 def play_scene(
     spec: SceneSpec,
     prompt: str,
@@ -49,15 +95,8 @@ def play_scene(
     if headless and "SDL_VIDEODRIVER" not in os.environ:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
 
-    pygame.init()
-    pygame.font.init()
-
     world = World(spec)
-    window_size = (spec.width * TILE, spec.height * TILE + HUD_HEIGHT)
-    screen = pygame.display.set_mode(window_size)
-    pygame.display.set_caption("infenv")
-    font = pygame.font.SysFont(None, 22)
-    small_font = pygame.font.SysFont(None, 18)
+    viewer = HumanViewer(world=world, prompt=prompt, headless=headless)
     clock = pygame.time.Clock()
 
     running = True
@@ -78,17 +117,14 @@ def play_scene(
                         if action is not None:
                             world.step(action)
 
-            _draw_world(screen, world, prompt, font, small_font)
-            pygame.display.flip()
+            viewer.render()
             clock.tick(30)
             frames += 1
 
             if max_frames is not None and frames >= max_frames:
                 running = False
     finally:
-        pygame.display.quit()
-        pygame.font.quit()
-        pygame.quit()
+        viewer.close()
 
     return PlaySessionResult(
         steps=world.step_count,

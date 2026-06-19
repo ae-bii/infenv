@@ -70,7 +70,6 @@ def _goal_satisfied(world: World, goal: GoalSpec) -> bool:
 
 def _augment_events(world: World, goal: GoalSpec, success: bool) -> list[str]:
     events = list(world.event_log)
-    object_by_id = world.objects
     room_by_id = {room.id: room for room in world.spec.rooms}
 
     entered_rooms = []

@@ -25,6 +25,19 @@ def test_policy_runner_produces_trace_and_saves_artifacts(tmp_path: Path) -> Non
     assert result["success"] is True
     assert result["trace"]
     assert result["trace"][-1]["success"] is True
+    assert {
+        "new_events",
+        "events",
+        "verifier_events",
+        "new_verifier_events",
+        "action",
+        "reward",
+        "success",
+        "agent_position",
+        "inventory",
+        "terminated",
+        "truncated",
+    }.issubset(result["trace"][-1].keys())
     assert (tmp_path / "trace.json").exists()
     assert (tmp_path / "frames").exists()
     assert any((tmp_path / "frames").glob("*.png"))

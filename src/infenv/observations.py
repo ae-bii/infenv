@@ -11,7 +11,18 @@ from infenv.schema import EntityType, SceneSpec
 from infenv.world import World
 
 
-GRID_CHANNELS = ("wall", "floor", "agent", "door", "key", "pickup_object", "table", "goal")
+GRID_CHANNELS = (
+    "blocked",
+    "floor",
+    "agent",
+    "door_open",
+    "door_locked",
+    "door_closed",
+    "key",
+    "pickup_object",
+    "table",
+    "goal",
+)
 
 
 def make_observation(
@@ -112,9 +123,7 @@ def _grid_observation(world: World) -> np.ndarray:
         if obj.carried:
             continue
         x, y = obj.position
-        if obj.type == EntityType.WALL:
-            grid[y, x, channel_index["wall"]] = 1
-        elif obj.type == EntityType.KEY:
+        if obj.type == EntityType.KEY:
             grid[y, x, channel_index["key"]] = 1
         elif obj.type in {EntityType.CAN, EntityType.BOX}:
             grid[y, x, channel_index["pickup_object"]] = 1
@@ -122,10 +131,24 @@ def _grid_observation(world: World) -> np.ndarray:
             grid[y, x, channel_index["table"]] = 1
         elif obj.type == EntityType.GOAL:
             grid[y, x, channel_index["goal"]] = 1
+        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}:
+            grid[y, x, channel_index["blocked"]] = 1
 
     for door in world.doors.values():
         x, y = door.position
-        grid[y, x, channel_index["door"]] = 1
+        if door.locked:
+            grid[y, x, channel_index["door_locked"]] = 1
+            grid[y, x, channel_index["blocked"]] = 1
+        elif door.open:
+            grid[y, x, channel_index["door_open"]] = 1
+        else:
+            grid[y, x, channel_index["door_closed"]] = 1
+            grid[y, x, channel_index["blocked"]] = 1
+
+    for y in range(world.spec.height):
+        for x in range(world.spec.width):
+            if (x, y) not in world.base_walkable_positions:
+                grid[y, x, channel_index["blocked"]] = 1
 
     ax, ay = world.agent_position
     grid[ay, ax, channel_index["agent"]] = 1

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from infenv.schema import DoorSpec, EntityType, GoalSpec, GoalType, ObjectSpec, Position, SceneSpec
+from infenv.schema import EntityType, GoalSpec, GoalType, Position, SceneSpec
 
 
 class Action(StrEnum):
@@ -99,6 +98,7 @@ class World:
             for obj in self._initial_spec.objects
         }
         self.base_walkable_positions = self._compute_base_walkable_positions()
+        self._current_room_id = self._room_id_at(self.agent_position)
         self._update_goal_status()
 
     def clone(self) -> "World":
@@ -118,6 +118,7 @@ class World:
             object_id: obj.model_copy(deep=True) for object_id, obj in self.objects.items()
         }
         clone.base_walkable_positions = set(self.base_walkable_positions)
+        clone._current_room_id = self._current_room_id
         return clone
 
     def state_key(self) -> tuple[object, ...]:
@@ -170,7 +171,7 @@ class World:
         elif action == Action.TOGGLE:
             self._toggle()
         elif action == Action.WAIT:
-            self._record_event("wait")
+            self._record_unique_event("wait")
 
         self._update_goal_status()
         return self.observe()
@@ -221,11 +222,15 @@ class World:
         target = (self.agent_position[0] + delta[0], self.agent_position[1] + delta[1])
 
         if not self._in_bounds(target) or self._is_blocked(target):
-            self._record_event("blocked")
+            self._record_unique_event("blocked")
             return
 
         self.agent_position = target
-        self._record_event(f"moved:{action.value}")
+        new_room_id = self._room_id_at(self.agent_position)
+        if new_room_id != self._current_room_id and new_room_id is not None:
+            self._record_unique_event(f"entered_room:{new_room_id}")
+        self._current_room_id = new_room_id
+        self._record_unique_event(f"moved:{action.value}")
 
     def _pickup(self) -> None:
         for obj in self._pickup_candidates():
@@ -233,13 +238,13 @@ class World:
             obj.carried = True
             obj.position = self.agent_position
             obj.on = None
-            self._record_event(f"picked_up:{obj.id}")
+            self._record_unique_event(f"picked_up:{obj.id}")
             return
-        self._record_event("pickup_failed")
+        self._record_unique_event("pickup_failed")
 
     def _drop(self) -> None:
         if not self.inventory:
-            self._record_event("drop_failed")
+            self._record_unique_event("drop_failed")
             return
 
         object_id = self.inventory.pop()
@@ -249,18 +254,18 @@ class World:
             obj.position = table.position
             obj.on = table.id
             obj.carried = False
-            self._record_event(f"dropped:{obj.id}:{table.id}")
+            self._record_unique_event(f"dropped:{obj.id}:{table.id}")
             return
 
         if self._is_blocked(self.agent_position, ignore_object_id=obj.id):
             self.inventory.append(object_id)
-            self._record_event("drop_failed")
+            self._record_unique_event("drop_failed")
             return
 
         obj.position = self.agent_position
         obj.on = None
         obj.carried = False
-        self._record_event(f"dropped:{obj.id}")
+        self._record_unique_event(f"dropped:{obj.id}")
 
     def _toggle(self) -> None:
         for door in self._adjacent_doors():
@@ -269,15 +274,15 @@ class World:
                     continue
                 door.locked = False
                 door.open = True
-                self._record_event(f"unlocked:{door.id}")
-                self._record_event(f"opened:{door.id}")
+                self._record_unique_event(f"unlocked:{door.id}")
+                self._record_unique_event(f"opened:{door.id}")
                 return
 
             door.open = not door.open
-            self._record_event(("opened" if door.open else "closed") + f":{door.id}")
+            self._record_unique_event(("opened" if door.open else "closed") + f":{door.id}")
             return
 
-        self._record_event("toggle_failed")
+        self._record_unique_event("toggle_failed")
 
     def _pickup_candidates(self) -> list[ObjectRuntime]:
         candidates: list[ObjectRuntime] = []
@@ -402,8 +407,16 @@ class World:
         goal = self.spec.goal
         self.success = self._goal_satisfied(goal)
         self.done = self.success
-        if self.success and (not self.event_log or self.event_log[-1] != "goal_success"):
-            self._record_event("goal_success")
+        if self.success:
+            if goal.type == GoalType.GOTO_OBJECT and goal.target is not None:
+                self._record_unique_event(f"reached:{goal.target}")
+            if (
+                goal.type == GoalType.PLACE_OBJECT
+                and goal.required_item is not None
+                and goal.target is not None
+            ):
+                self._record_unique_event(f"placed:{goal.required_item}:{goal.target}")
+            self._record_unique_event("goal_success")
 
     def _goal_satisfied(self, goal: GoalSpec) -> bool:
         if goal.type == GoalType.PICKUP:
@@ -437,7 +450,16 @@ class World:
 
         return False
 
-    def _record_event(self, event: str) -> None:
+    def _room_id_at(self, position: Position) -> str | None:
+        for room in self.spec.rooms:
+            x, y, width, height = room.rect
+            if x < position[0] < x + width - 1 and y < position[1] < y + height - 1:
+                return room.id
+        return None
+
+    def _record_unique_event(self, event: str) -> None:
+        if event in self.event_log:
+            return
         self.last_event = event
         self.event_log.append(event)
 
