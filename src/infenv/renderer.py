@@ -104,7 +104,10 @@ def _draw_world(
     small_font: pygame.font.Font,
 ) -> None:
     screen.fill(BACKGROUND)
-    _draw_rooms(screen, world.spec)
+    if any(obj.type == EntityType.WALL for obj in world.objects.values()):
+        _draw_walkable_cells(screen, world)
+    else:
+        _draw_rooms(screen, world.spec)
     _draw_doors(screen, world)
     _draw_objects(screen, world)
     _draw_agent(screen, world)
@@ -129,6 +132,13 @@ def _draw_rooms(screen: pygame.Surface, spec: SceneSpec) -> None:
 def _draw_tile_outline(screen: pygame.Surface, position: tuple[int, int]) -> None:
     rect = pygame.Rect(position[0] * TILE, position[1] * TILE, TILE, TILE)
     pygame.draw.rect(screen, WALL, rect)
+
+
+def _draw_walkable_cells(screen: pygame.Surface, world: World) -> None:
+    for x, y in world.base_walkable_positions:
+        rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
+        pygame.draw.rect(screen, FLOOR, rect)
+        pygame.draw.rect(screen, BACKGROUND, rect, width=1)
 
 
 def _draw_doors(screen: pygame.Surface, world: World) -> None:
@@ -203,8 +213,12 @@ def _draw_hud(
     if world.done and not world.success:
         status_color = FAILURE
 
+    status_surface = font.render(status_text, True, status_color)
+    prompt_width = max(120, hud_rect.width - status_surface.get_width() - 36)
+    prompt_label = _fit_text(prompt, font, prompt_width)
+
     lines = [
-        (font, TEXT, _truncate(prompt, 88), 12),
+        (font, TEXT, prompt_label, 12),
         (small_font, MUTED, f"Goal: {goal_text}", 40),
         (small_font, MUTED, f"Inventory: {inventory_text}", 62),
         (small_font, MUTED, f"Step count: {world.step_count}", 84),
@@ -254,6 +268,16 @@ def _goal_label(goal) -> str:
 
 def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _fit_text(text: str, font: pygame.font.Font, max_width: int) -> str:
+    if font.size(text)[0] <= max_width:
+        return text
+
+    candidate = text
+    while candidate and font.size(candidate + "...")[0] > max_width:
+        candidate = candidate[:-1]
+    return candidate + "..." if candidate else "..."
 
 
 def _color_for_named_value(

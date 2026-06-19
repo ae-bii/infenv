@@ -23,6 +23,30 @@ def test_validate_scene_accepts_generated_scene() -> None:
     assert all(check.passed for check in report.checks)
 
 
+def test_validate_scene_accepts_three_room_lab_prompt() -> None:
+    request = parse_prompt(
+        "create a three-room lab with a green key, a locked green door, "
+        "and a box behind the door. Goal: pick up the box.",
+        seed=0,
+    )
+
+    report = validate_scene(generate_scene(request))
+
+    assert report.valid is True
+
+
+def test_validate_scene_accepts_multi_lock_maze_prompt() -> None:
+    request = parse_prompt(
+        "make a four-room maze with a blue locked door, blue key, red locked door, "
+        "red key and can on table. Goal: pick up the can.",
+        seed=2,
+    )
+
+    report = validate_scene(generate_scene(request))
+
+    assert report.valid is True
+
+
 def test_validate_scene_rejects_illegal_overlap() -> None:
     request = parse_prompt("make a warehouse with a box. Goal: pick up the box.", seed=1)
     scene = generate_scene(request)

@@ -63,6 +63,61 @@ def test_generate_scene_creates_goal_object_for_place_object_task() -> None:
     assert scene.goal.required_item is not None
 
 
+def test_generate_scene_places_key_before_door_in_three_room_lab() -> None:
+    request = parse_prompt(
+        "create a three-room lab with a green key, a locked green door, "
+        "and a box behind the door. Goal: pick up the box.",
+        seed=0,
+    )
+
+    scene = generate_scene(request)
+    key = next(obj for obj in scene.objects if obj.type == EntityType.KEY)
+    door = scene.doors[0]
+    box = next(obj for obj in scene.objects if obj.type == EntityType.BOX)
+
+    assert key.position[0] < door.position[0]
+    assert box.position[0] > door.position[0]
+
+
+def test_generate_scene_supports_multi_lock_progression() -> None:
+    request = parse_prompt(
+        "make a four-room warehouse with a blue locked door, blue key, red locked door, "
+        "red key and can on table. Goal: pick up the can.",
+        seed=0,
+    )
+
+    scene = generate_scene(request)
+    blue_key = next(obj for obj in scene.objects if obj.id.startswith("key_blue"))
+    red_key = next(obj for obj in scene.objects if obj.id.startswith("key_red"))
+    can = next(obj for obj in scene.objects if obj.type == EntityType.CAN)
+    table = next(obj for obj in scene.objects if obj.id == can.on)
+
+    assert scene.doors[0].color == "blue"
+    assert scene.doors[1].color == "red"
+    assert blue_key.position[0] < scene.doors[0].position[0]
+    assert red_key.position[0] >= scene.doors[0].position[0]
+    assert can.on == table.id
+
+
+def test_generate_scene_supports_multi_lock_maze_prompt() -> None:
+    request = parse_prompt(
+        "make a four-room maze with a blue locked door, blue key, red locked door, "
+        "red key and can on table. Goal: pick up the can.",
+        seed=2,
+    )
+
+    scene = generate_scene(request)
+    blue_key = next(obj for obj in scene.objects if obj.id.startswith("key_blue"))
+    red_key = next(obj for obj in scene.objects if obj.id.startswith("key_red"))
+    can = next(obj for obj in scene.objects if obj.type == EntityType.CAN)
+
+    assert len(scene.doors) >= 2
+    assert scene.doors[0].color == "blue"
+    assert scene.doors[1].color == "red"
+    assert blue_key.position != red_key.position
+    assert can.on is not None
+
+
 def test_generate_cli_writes_latest_outputs(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 

@@ -13,20 +13,15 @@ def test_pickup_goal_succeeds_only_after_pickup() -> None:
     )
     world = World(scene)
     box = next(obj for obj in scene.objects if obj.type == "box")
-    door = scene.doors[0]
+    result = solve_scene(scene)
 
     before = verify(world, scene.goal)
-    while world.agent_position[0] < door.position[0] - 1:
-        world.step(Action.RIGHT)
-    world.step(Action.TOGGLE)
-    world.step(Action.RIGHT)
-    target_x = box.position[0] - 1
-    while world.agent_position[0] < target_x:
-        world.step(Action.RIGHT)
-    world.step(Action.PICKUP)
+    for action_name in result.actions:
+        world.step(Action(action_name))
     after = verify(world, scene.goal)
 
     assert before.success is False
+    assert result.success is True
     assert after.success is True
     assert f"picked_up:{box.id}" in after.events
 

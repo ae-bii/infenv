@@ -207,10 +207,7 @@ def _validate_goal_reachability(
         target = object_by_id.get(spec.goal.target or "")
         if target is None:
             return messages
-        if target.on is not None:
-            if not _has_reachable_adjacent(reachable_positions, target.position):
-                messages.append(f"pickup target {target.id} is not reachable from an adjacent tile")
-        elif target.position not in reachable_positions:
+        if not _pickup_target_reachable(reachable_positions, target):
             messages.append(f"pickup target {target.id} is not reachable")
 
     elif spec.goal.type == GoalType.REACH_GOAL:
@@ -316,6 +313,12 @@ def _matching_key(spec: SceneSpec, color: Color | str) -> ObjectSpec | None:
 
 def _has_reachable_adjacent(reachable_positions: set[Position], target: Position) -> bool:
     return any(neighbor in reachable_positions for neighbor in _neighbors(target))
+
+
+def _pickup_target_reachable(reachable_positions: set[Position], target: ObjectSpec) -> bool:
+    if target.position in reachable_positions:
+        return True
+    return _has_reachable_adjacent(reachable_positions, target.position)
 
 
 def _neighbors(position: Position) -> Iterable[Position]:

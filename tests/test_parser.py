@@ -54,6 +54,14 @@ def test_parse_prompt_defaults_ambiguous_pickup_prompt_sensibly() -> None:
     assert request.goal.target_type == "can"
 
 
+def test_parse_prompt_handles_on_table_without_article() -> None:
+    request = parse_prompt("make a warehouse with a can on table. Goal: pick up the can.")
+
+    can = next(obj for obj in request.objects if obj.type == "can")
+
+    assert can.on == "table"
+
+
 def test_parse_prompt_handles_place_object_goal() -> None:
     request = parse_prompt(
         "create a three-room lab with a green key, locked green door, and a box "

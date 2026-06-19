@@ -414,7 +414,12 @@ def _detect_objects(prompt: str) -> list[ObjectRequest]:
         for match in re.finditer(pattern, description_text):
             normalized_type = OBJECT_ALIASES.get(object_type, object_type)
             location_hint = _infer_location_hint(description_text, match.start())
-            on = "table" if normalized_type == "can" and "on a table" in description_text else None
+            on = (
+                "table"
+                if normalized_type == "can"
+                and ("on a table" in description_text or "on table" in description_text)
+                else None
+            )
             if on == "table":
                 table_hint = _latest_location_hint_for_type(objects, "table")
                 if table_hint is not None:

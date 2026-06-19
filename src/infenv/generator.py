@@ -52,15 +52,16 @@ def _generate_room_graph_scene(request: SceneRequest) -> SceneSpec:
     rng = Random(request.seed)
     rooms = _make_graph_rooms(request.width, request.height, request.num_rooms)
     room_by_id = {room.id: room for room in rooms}
-    adjacency = list(zip(rooms, rooms[1:]))
+    progression = _room_progression(rooms)
+    adjacency = list(zip(progression, progression[1:]))
     doors = _make_graph_doors(request.locked_doors, adjacency)
 
     occupancy = _room_floor_positions(rooms)
     agent_position = _pop_position(
-        occupancy[rooms[0].id], room_by_id[rooms[0].id], rng, preferred="left"
+        occupancy[progression[0].id], room_by_id[progression[0].id], rng, preferred="left"
     )
 
-    object_specs = _materialize_objects(request, rooms, occupancy, room_by_id, rng)
+    object_specs = _materialize_objects(request, progression, occupancy, room_by_id, rng, doors)
     goal_spec = _materialize_goal(request.goal, object_specs, doors)
 
     return SceneSpec(
@@ -131,21 +132,20 @@ def _generate_maze_scene(request: SceneRequest) -> SceneSpec:
     door_requests = request.locked_doors or []
     door_specs: list[DoorSpec] = []
     blocked_cells: set[Position] = set()
-    if door_requests:
-        midpoint = path[max(2, len(path) // 2)]
-        blocked_cells.add(midpoint)
-        door_request = door_requests[0]
+    door_positions = _maze_door_positions(path, len(door_requests))
+    for index, (door_request, door_position) in enumerate(
+        zip(door_requests, door_positions), start=1
+    ):
+        blocked_cells.add(door_position)
         door_specs.append(
             DoorSpec(
-                id=_door_id(1, door_request.color),
-                position=midpoint,
+                id=_door_id(index, door_request.color),
+                position=door_position,
                 color=door_request.color,
                 locked=door_request.locked,
                 connects=("maze_start", "maze_goal"),
             )
         )
-    else:
-        midpoint = None
 
     wall_objects: list[ObjectSpec] = []
     wall_index = 1
@@ -164,14 +164,14 @@ def _generate_maze_scene(request: SceneRequest) -> SceneSpec:
     ]
     occupancy = {"maze_start": [], "maze_goal": []}
     for cell in open_cells:
-        if midpoint is not None and cell == midpoint:
+        if cell in blocked_cells:
             continue
         if cell[0] < width // 2:
             occupancy["maze_start"].append(cell)
         else:
             occupancy["maze_goal"].append(cell)
 
-    object_specs = _materialize_maze_objects(request, occupancy, rooms, rng, path, midpoint)
+    object_specs = _materialize_maze_objects(request, occupancy, rooms, rng, path, door_specs)
     object_specs.extend(wall_objects)
     goal_spec = _materialize_goal(request.goal, object_specs, door_specs)
 
@@ -236,9 +236,28 @@ def _make_graph_doors(
 
 def _door_position_between(left: RoomSpec, right: RoomSpec) -> Position:
     left_x, left_y, left_w, left_h = left.rect
-    right_x, right_y, _, right_h = right.rect
-    shared_y = max(left_y, right_y) + min(left_h, right_h) // 2
-    return (left_x + left_w - 1, shared_y)
+    right_x, right_y, right_w, right_h = right.rect
+
+    left_right_edge = left_x + left_w - 1
+    right_right_edge = right_x + right_w - 1
+    left_bottom_edge = left_y + left_h - 1
+    right_bottom_edge = right_y + right_h - 1
+
+    if left_right_edge == right_x or right_right_edge == left_x:
+        shared_x = right_x if left_right_edge == right_x else left_x
+        overlap_top = max(left_y, right_y)
+        overlap_bottom = min(left_bottom_edge, right_bottom_edge)
+        shared_y = (overlap_top + overlap_bottom) // 2
+        return (shared_x, shared_y)
+
+    if left_bottom_edge == right_y or right_bottom_edge == left_y:
+        shared_y = right_y if left_bottom_edge == right_y else left_y
+        overlap_left = max(left_x, right_x)
+        overlap_right = min(left_right_edge, right_right_edge)
+        shared_x = (overlap_left + overlap_right) // 2
+        return (shared_x, shared_y)
+
+    raise ValueError(f"rooms {left.id} and {right.id} do not share a boundary")
 
 
 def _room_floor_positions(rooms: list[RoomSpec]) -> RoomPlacement:
@@ -259,13 +278,21 @@ def _materialize_objects(
     occupancy: RoomPlacement,
     room_by_id: dict[str, RoomSpec],
     rng: Random,
+    doors: list[DoorSpec] | None = None,
 ) -> list[ObjectSpec]:
     object_specs: list[ObjectSpec] = []
     counters: dict[str, int] = {}
     final_room = rooms[-1]
+    key_rooms_by_color = _key_rooms_by_color(doors or [], room_by_id)
 
     for obj_request in request.objects:
-        room = _select_room_for_hint(obj_request.location_hint, rooms)
+        room = _select_room_for_object_request(
+            obj_request,
+            rooms,
+            room_by_id,
+            key_rooms_by_color,
+            final_room,
+        )
         if obj_request.type in {"can", "box", "goal"} and obj_request.location_hint in {
             LocationHint.ANY,
             "any",
@@ -318,31 +345,50 @@ def _materialize_maze_objects(
     rooms: list[RoomSpec],
     rng: Random,
     path: list[Position],
-    midpoint: Position | None,
+    doors: list[DoorSpec],
 ) -> list[ObjectSpec]:
     object_specs: list[ObjectSpec] = []
     counters: dict[str, int] = {}
     final_path_cell = path[-1]
+    door_positions = [door.position for door in doors]
+    door_indices = [path.index(position) for position in door_positions if position in path]
+    key_positions_by_color = _maze_key_positions(path, doors)
+    final_segment_start = (door_indices[-1] + 2) if door_indices else max(1, len(path) // 2)
 
     for obj_request in request.objects:
         if obj_request.type == "goal":
             position = final_path_cell
-        elif obj_request.type == "key":
-            position = path[2] if len(path) > 3 else path[1]
-        elif midpoint is not None and obj_request.location_hint in {
-            LocationHint.BEHIND_DOOR,
-            "behind_door",
+        elif obj_request.type == "key" and obj_request.color is not None:
+            position = key_positions_by_color.get(
+                str(obj_request.color), path[2] if len(path) > 3 else path[1]
+            )
+        elif obj_request.location_hint in {LocationHint.BEHIND_DOOR, "behind_door"}:
+            position = path[min(len(path) - 1, max(final_segment_start, len(path) - 3))]
+        elif obj_request.type in {"can", "box"} and obj_request.location_hint in {
+            LocationHint.ANY,
+            "any",
         }:
-            position = path[min(len(path) - 1, len(path) // 2 + 2)]
+            position = _maze_target_position(path, occupancy, rooms, final_segment_start)
+        elif obj_request.type == "table" and obj_request.location_hint in {
+            LocationHint.ANY,
+            "any",
+        }:
+            position = _maze_table_position(path, occupancy, rooms, final_segment_start)
         else:
             room = _select_room_for_hint(obj_request.location_hint, rooms)
             position = _pop_position(occupancy[room.id], room, rng)
 
         support_id = None
         if obj_request.on == "table":
-            table_id = _next_id("table", counters)
-            object_specs.append(ObjectSpec(id=table_id, type=EntityType.TABLE, position=position))
-            support_id = table_id
+            support_id = _find_existing_id(object_specs, EntityType.TABLE)
+            if support_id is None:
+                table_id = _next_id("table", counters)
+                object_specs.append(
+                    ObjectSpec(id=table_id, type=EntityType.TABLE, position=position)
+                )
+                support_id = table_id
+            else:
+                position = _object_position_by_id(object_specs, support_id)
 
         object_specs.append(
             ObjectSpec(
@@ -365,6 +411,86 @@ def _materialize_maze_objects(
         )
 
     return object_specs
+
+
+def _maze_door_positions(path: list[Position], num_doors: int) -> list[Position]:
+    if num_doors <= 0:
+        return []
+    usable_start = 4
+    usable_end = max(usable_start + 1, len(path) - 4)
+    positions: list[Position] = []
+    for index in range(num_doors):
+        fraction = (index + 1) / (num_doors + 1)
+        path_index = int(usable_start + fraction * (usable_end - usable_start))
+        path_index = max(usable_start, min(usable_end, path_index))
+        candidate = path[path_index]
+        while candidate in positions and path_index + 1 < len(path) - 2:
+            path_index += 1
+            candidate = path[path_index]
+        positions.append(candidate)
+    return positions
+
+
+def _maze_key_positions(path: list[Position], doors: list[DoorSpec]) -> dict[str, Position]:
+    positions: dict[str, Position] = {}
+    if not doors:
+        return positions
+
+    indexed_doors = sorted(
+        (path.index(door.position), door) for door in doors if door.position in path
+    )
+    previous_index = 1
+    for door_index, door in indexed_doors:
+        if door.color is None:
+            previous_index = door_index
+            continue
+        key_index = max(previous_index + 1, door_index - 3)
+        key_index = min(key_index, max(previous_index + 1, door_index - 1))
+        positions[str(door.color)] = path[key_index]
+        previous_index = door_index
+    return positions
+
+
+def _maze_table_position(
+    path: list[Position],
+    occupancy: RoomPlacement,
+    rooms: list[RoomSpec],
+    final_segment_start: int,
+) -> Position:
+    goal_room = rooms[-1]
+    candidates = [
+        position
+        for position in occupancy[goal_room.id]
+        if position not in path[:final_segment_start]
+        and any(
+            neighbor in occupancy[goal_room.id] or neighbor in path
+            for neighbor in _neighbors(position)
+        )
+    ]
+    if candidates:
+        return max(candidates, key=lambda position: position[0] + position[1])
+    return path[min(len(path) - 2, max(final_segment_start, len(path) - 4))]
+
+
+def _maze_target_position(
+    path: list[Position],
+    occupancy: RoomPlacement,
+    rooms: list[RoomSpec],
+    final_segment_start: int,
+) -> Position:
+    goal_room = rooms[-1]
+    candidates = [
+        position
+        for position in occupancy[goal_room.id]
+        if position not in path[:final_segment_start]
+        and any(
+            neighbor in occupancy[goal_room.id] or neighbor in path
+            for neighbor in _neighbors(position)
+        )
+    ]
+    if candidates:
+        return max(candidates, key=lambda position: position[0] + position[1])
+    return path[min(len(path) - 1, max(final_segment_start, len(path) - 3))]
 
 
 def _warehouse_obstacles(
@@ -422,6 +548,55 @@ def _select_room_for_hint(location_hint: LocationHint | str, rooms: list[RoomSpe
     if hint == "behind_door":
         return rooms[-1]
     return rooms[0]
+
+
+def _select_room_for_object_request(
+    obj_request,
+    rooms: list[RoomSpec],
+    room_by_id: dict[str, RoomSpec],
+    key_rooms_by_color: dict[str, list[RoomSpec]],
+    final_room: RoomSpec,
+) -> RoomSpec:
+    room = _select_room_for_hint(obj_request.location_hint, rooms)
+
+    if obj_request.type == "key" and obj_request.color is not None:
+        key_rooms = key_rooms_by_color.get(str(obj_request.color), [])
+        if key_rooms:
+            return key_rooms.pop(0)
+
+    if obj_request.on == "table":
+        return final_room if obj_request.location_hint in {LocationHint.ANY, "any"} else room
+
+    return room
+
+
+def _key_rooms_by_color(
+    doors: list[DoorSpec],
+    room_by_id: dict[str, RoomSpec],
+) -> dict[str, list[RoomSpec]]:
+    rooms_by_color: dict[str, list[RoomSpec]] = {}
+    for door in doors:
+        if door.color is None:
+            continue
+        rooms_by_color.setdefault(str(door.color), []).append(room_by_id[door.connects[0]])
+    return rooms_by_color
+
+
+def _room_progression(rooms: list[RoomSpec]) -> list[RoomSpec]:
+    if len(rooms) <= 3:
+        return rooms
+
+    rows_by_y: dict[int, list[RoomSpec]] = {}
+    for room in rooms:
+        rows_by_y.setdefault(room.rect[1], []).append(room)
+
+    progression: list[RoomSpec] = []
+    for row_index, y in enumerate(sorted(rows_by_y)):
+        row = sorted(rows_by_y[y], key=lambda room: room.rect[0])
+        if row_index % 2 == 1:
+            row.reverse()
+        progression.extend(row)
+    return progression
 
 
 def _pop_position(
@@ -482,6 +657,17 @@ def _find_existing_id_in_room(
     return None
 
 
+def _find_existing_id_at_position(
+    objects: list[ObjectSpec],
+    object_type: EntityType,
+    position: Position,
+) -> str | None:
+    for obj in objects:
+        if obj.type == object_type and obj.position == position:
+            return obj.id
+    return None
+
+
 def _object_position_by_id(objects: list[ObjectSpec], object_id: str) -> Position:
     for obj in objects:
         if obj.id == object_id:
@@ -492,6 +678,11 @@ def _object_position_by_id(objects: list[ObjectSpec], object_id: str) -> Positio
 def _position_in_room(position: Position, room: RoomSpec) -> bool:
     x, y, width, height = room.rect
     return x < position[0] < x + width - 1 and y < position[1] < y + height - 1
+
+
+def _neighbors(position: Position) -> list[Position]:
+    x, y = position
+    return [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
 
 
 def _door_id(index: int, color: Color | str | None) -> str:
@@ -506,28 +697,49 @@ def _scene_name(request: SceneRequest) -> str:
 
 
 def _carve_maze(width: int, height: int, rng: Random) -> set[Position]:
+    cell_positions = [(x, y) for y in range(1, height - 1, 2) for x in range(1, width - 1, 2)]
+    parent = {cell: cell for cell in cell_positions}
+    rank = {cell: 0 for cell in cell_positions}
+
+    def find(cell: Position) -> Position:
+        root = cell
+        while parent[root] != root:
+            root = parent[root]
+        while parent[cell] != cell:
+            parent[cell], cell = root, parent[cell]
+        return root
+
+    def union(first: Position, second: Position) -> bool:
+        first_root = find(first)
+        second_root = find(second)
+        if first_root == second_root:
+            return False
+        if rank[first_root] < rank[second_root]:
+            first_root, second_root = second_root, first_root
+        parent[second_root] = first_root
+        if rank[first_root] == rank[second_root]:
+            rank[first_root] += 1
+        return True
+
+    edges: list[tuple[Position, Position, Position]] = []
+    for cell in cell_positions:
+        x, y = cell
+        for dx, dy in ((2, 0), (0, 2)):
+            neighbor = (x + dx, y + dy)
+            if neighbor in parent:
+                wall = ((x + neighbor[0]) // 2, (y + neighbor[1]) // 2)
+                edges.append((cell, neighbor, wall))
+
+    rng.shuffle(edges)
+    open_cells = set(cell_positions)
+    for first, second, wall in edges:
+        if union(first, second):
+            open_cells.add(wall)
+
     start = (1, 1)
-    open_cells: set[Position] = {start}
-    stack = [start]
-    directions = [(2, 0), (-2, 0), (0, 2), (0, -2)]
-
-    while stack:
-        current = stack[-1]
-        neighbors = []
-        for dx, dy in directions:
-            nx, ny = current[0] + dx, current[1] + dy
-            if 1 <= nx < width - 1 and 1 <= ny < height - 1 and (nx, ny) not in open_cells:
-                neighbors.append((nx, ny))
-        if not neighbors:
-            stack.pop()
-            continue
-        next_cell = rng.choice(neighbors)
-        wall = ((current[0] + next_cell[0]) // 2, (current[1] + next_cell[1]) // 2)
-        open_cells.add(wall)
-        open_cells.add(next_cell)
-        stack.append(next_cell)
-
-    open_cells.add((width - 3, height - 3))
+    goal = (width - 3, height - 3)
+    open_cells.add(start)
+    open_cells.add(goal)
     return open_cells
 
 
