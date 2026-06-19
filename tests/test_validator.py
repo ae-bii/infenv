@@ -66,3 +66,21 @@ def test_validate_cli_prints_valid_report(tmp_path: Path, capsys) -> None:
     assert "VALID" in output
     assert "Reachability: passed" in output
     assert "Objective: passed" in output
+
+
+def test_validate_cli_supports_json_output(tmp_path: Path, capsys) -> None:
+    request = parse_prompt(
+        "make a two-room warehouse with a red locked door, a red key in the first room, "
+        "and a can on a table in the second room. Goal: pick up the can.",
+        seed=4,
+    )
+    scene = generate_scene(request)
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(scene.model_dump_json(indent=2), encoding="utf-8")
+
+    exit_code = main(["validate", str(spec_path), "--json"])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 0
+    assert payload["valid"] is True
+    assert len(payload["checks"]) == 5

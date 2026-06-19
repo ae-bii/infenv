@@ -39,3 +39,28 @@ def test_play_cli_headless_smoke() -> None:
     )
 
     assert exit_code == 0
+
+
+def test_play_cli_supports_render_and_save_dir(tmp_path) -> None:
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    save_dir = tmp_path / "play_artifacts"
+
+    exit_code = main(
+        [
+            "play",
+            "--prompt",
+            "make a warehouse with a box and a yellow goal zone. Goal: place the box on the goal zone.",
+            "--seed",
+            "4",
+            "--headless",
+            "--max-frames",
+            "1",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    assert exit_code == 0
+    assert (save_dir / "spec.json").exists()
+    assert (save_dir / "preview.png").exists()

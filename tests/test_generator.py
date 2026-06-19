@@ -84,3 +84,32 @@ def test_generate_cli_writes_latest_outputs(tmp_path: Path, monkeypatch) -> None
     assert preview_path.exists()
     payload = json.loads(spec_path.read_text(encoding="utf-8"))
     assert payload["seed"] == 3
+
+
+def test_generate_cli_supports_json_render_and_save_dir(tmp_path: Path, capsys) -> None:
+    save_dir = tmp_path / "artifacts"
+
+    exit_code = main(
+        [
+            "generate",
+            "--prompt",
+            "make a warehouse with a box. Goal: pick up the box.",
+            "--seed",
+            "4",
+            "--json",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    payload = json.loads("\n".join(lines[:-2]))
+
+    assert exit_code == 0
+    assert payload["seed"] == 4
+    assert lines[-2] == f"spec: {save_dir / 'spec.json'}"
+    assert lines[-1] == f"preview: {save_dir / 'preview.png'}"
+    assert (save_dir / "spec.json").exists()
+    assert (save_dir / "preview.png").exists()

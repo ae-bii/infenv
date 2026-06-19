@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from infenv.agent import solve_scene
 from infenv.cli import main
@@ -76,3 +77,29 @@ def test_solve_cli_json_output(capsys) -> None:
     assert exit_code == 0
     assert payload["success"] is True
     assert payload["steps"] > 0
+
+
+def test_solve_cli_supports_render_and_save_dir(tmp_path: Path, capsys) -> None:
+    save_dir = tmp_path / "solve_artifacts"
+
+    exit_code = main(
+        [
+            "solve",
+            "--prompt",
+            "two-room warehouse with red locked door, red key, and can on table. Goal: pick up the can.",
+            "--seed",
+            "2",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "SUCCESS" in output
+    assert f"spec: {save_dir / 'spec.json'}" in output
+    assert f"preview: {save_dir / 'preview.png'}" in output
+    assert (save_dir / "spec.json").exists()
+    assert (save_dir / "preview.png").exists()
