@@ -65,7 +65,7 @@ class InfEnv:
         new_verifier_events = verification.events[self._verifier_event_index :]
         self._verifier_event_index = len(verification.events)
 
-        terminated = self.world.success
+        terminated = self.world.success or self.world.failed
         truncated = self.world.step_count >= self.max_steps and not terminated
         reward = self._reward(new_events)
         if truncated:
@@ -150,6 +150,8 @@ class InfEnv:
             "inventory": list(self.world.inventory),
             "agent_position": self.world.agent_position,
             "success": self.world.success,
+            "failed": self.world.failed,
+            "failure_reason": self.world.failure_reason,
             "step_count": self.world.step_count,
             "terminated": terminated,
             "truncated": truncated,

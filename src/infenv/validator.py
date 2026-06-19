@@ -103,7 +103,7 @@ def _collision_check(spec: SceneSpec) -> ValidationCheck:
     for position, objects in objects_by_position.items():
         if position in door_positions:
             for obj in objects:
-                if obj.type in {EntityType.TABLE, EntityType.WALL, EntityType.BOX}:
+                if _object_blocks_movement(obj):
                     messages.append(f"door overlaps solid object {obj.id} at {position}")
 
         if len(objects) <= 1:
@@ -227,7 +227,7 @@ def _validate_goal_reachability(
         target = object_by_id.get(spec.goal.target or "")
         if target is None:
             return messages
-        if not _pickup_target_reachable(reachable_positions, target):
+        if not _pickup_target_reachable(spec, reachable_positions, target):
             messages.append(f"pickup target {target.id} is not reachable")
 
     elif spec.goal.type == GoalType.REACH_GOAL:
@@ -288,11 +288,7 @@ def _reachable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]
 
 
 def _walkable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
-    solid_objects = {
-        obj.position
-        for obj in spec.objects
-        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}
-    }
+    solid_objects = {obj.position for obj in spec.objects if _object_blocks_movement(obj)}
     if any(obj.type == EntityType.WALL for obj in spec.objects):
         walkable = {
             (x, y)
@@ -318,11 +314,7 @@ def _walkable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
 
 
 def _solid_positions(spec: SceneSpec) -> set[Position]:
-    solid = {
-        obj.position
-        for obj in spec.objects
-        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}
-    }
+    solid = {obj.position for obj in spec.objects if _object_blocks_movement(obj)}
     solid.update(door.position for door in spec.doors if door.locked)
     return solid
 
@@ -336,6 +328,18 @@ def _allowed_overlap(objects: list[ObjectSpec]) -> bool:
         can_obj = first if first.type == EntityType.CAN else second
         table_obj = second if first.type == EntityType.CAN else first
         return can_obj.on == table_obj.id
+    if (
+        first.type == EntityType.BOX
+        and first.contains == second.id
+        and first.position == second.position
+    ):
+        return True
+    if (
+        second.type == EntityType.BOX
+        and second.contains == first.id
+        and first.position == second.position
+    ):
+        return True
     return False
 
 
@@ -351,8 +355,15 @@ def _has_reachable_adjacent(reachable_positions: set[Position], target: Position
     return any(neighbor in reachable_positions for neighbor in _neighbors(target))
 
 
-def _pickup_target_reachable(reachable_positions: set[Position], target: ObjectSpec) -> bool:
+def _pickup_target_reachable(
+    spec: SceneSpec,
+    reachable_positions: set[Position],
+    target: ObjectSpec,
+) -> bool:
     if target.position in reachable_positions:
+        return True
+    container = _container_for_object(spec, target.id)
+    if container is not None and _has_reachable_adjacent(reachable_positions, container.position):
         return True
     return _has_reachable_adjacent(reachable_positions, target.position)
 
@@ -368,6 +379,26 @@ def _neighbors(position: Position) -> Iterable[Position]:
 def _in_bounds(position: Position, spec: SceneSpec) -> bool:
     x, y = position
     return 0 <= x < spec.width and 0 <= y < spec.height
+
+
+def _object_blocks_movement(obj: ObjectSpec) -> bool:
+    if obj.type == EntityType.BOX and bool(obj.state.get("open", False)):
+        return False
+    if bool(obj.state.get("blocking", False)):
+        return True
+    return obj.type in {
+        EntityType.WALL,
+        EntityType.TABLE,
+        EntityType.BOX,
+        EntityType.MOVING_OBSTACLE,
+    }
+
+
+def _container_for_object(spec: SceneSpec, object_id: str) -> ObjectSpec | None:
+    for candidate in spec.objects:
+        if candidate.contains == object_id:
+            return candidate
+    return None
 
 
 def _validate_goal_expr_semantics(goal_expr: GoalExpr) -> list[str]:

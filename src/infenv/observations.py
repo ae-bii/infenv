@@ -25,6 +25,13 @@ GRID_CHANNELS = (
     "pickup_object",
     "table",
     "goal",
+    "lava",
+    "water",
+    "bridge",
+    "moving_obstacle",
+    "distractor",
+    "box_open",
+    "box_closed",
 )
 
 
@@ -79,13 +86,18 @@ def _symbolic_observation(world: World, scene_spec: SceneSpec) -> dict[str, Any]
                 "pickup": obj.pickup,
                 "carried": obj.carried,
                 "on": obj.on,
+                "contains": obj.contains,
+                "hidden": obj.hidden,
+                "state": dict(obj.state),
             }
             for obj in world.objects.values()
-            if not obj.carried
+            if not obj.carried and not obj.hidden
         ],
         "goal": goal_payload(active_goal),
         "step_count": world.step_count,
         "events": list(world.event_log),
+        "failed": world.failed,
+        "failure_reason": world.failure_reason,
     }
 
 
@@ -119,22 +131,42 @@ def _grid_observation(world: World) -> np.ndarray:
         grid[y, x, channel_index["floor"]] = 1
 
     for obj in world.objects.values():
-        if obj.carried:
+        if obj.carried or obj.hidden:
             continue
         x, y = obj.position
         obj_def = get_object_def(obj.type)
+        box_open = obj.type == EntityType.BOX and bool(obj.state.get("open", False))
         if obj.type == EntityType.KEY:
             grid[y, x, channel_index["key"]] = 1
-        elif obj.type in {EntityType.CAN, EntityType.BOX}:
+        elif obj.type == EntityType.BOX:
             grid[y, x, channel_index["pickup_object"]] = 1
+            if box_open:
+                grid[y, x, channel_index["box_open"]] = 1
+            else:
+                grid[y, x, channel_index["box_closed"]] = 1
+        elif obj.type == EntityType.CAN:
+            grid[y, x, channel_index["pickup_object"]] = 1
+        elif obj.type == EntityType.LAVA:
+            grid[y, x, channel_index["lava"]] = 1
+        elif obj.type == EntityType.WATER:
+            grid[y, x, channel_index["water"]] = 1
+        elif obj.type == EntityType.BRIDGE:
+            grid[y, x, channel_index["bridge"]] = 1
+        elif obj.type == EntityType.MOVING_OBSTACLE:
+            grid[y, x, channel_index["moving_obstacle"]] = 1
+        elif obj.type == EntityType.DISTRACTOR:
+            grid[y, x, channel_index["distractor"]] = 1
         elif obj.type == EntityType.TABLE:
             grid[y, x, channel_index["table"]] = 1
         elif obj.type == EntityType.GOAL:
             grid[y, x, channel_index["goal"]] = 1
         elif obj_def is not None and obj_def.pickupable:
             grid[y, x, channel_index["pickup_object"]] = 1
-        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX} or (
-            obj_def is not None and obj_def.blocks_movement
+        if (
+            obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.MOVING_OBSTACLE}
+            or (obj.type == EntityType.BOX and not box_open)
+            or (not box_open and bool(obj.state.get("blocking", False)))
+            or (obj_def is not None and obj_def.blocks_movement and not box_open)
         ):
             grid[y, x, channel_index["blocked"]] = 1
 

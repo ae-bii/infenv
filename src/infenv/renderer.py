@@ -16,7 +16,7 @@ from infenv.world import Action, World
 
 
 TILE = 32
-HUD_HEIGHT = 140
+HUD_HEIGHT = 160
 BACKGROUND = (20, 22, 28)
 FLOOR = (205, 211, 219)
 WALL = (49, 56, 66)
@@ -24,8 +24,14 @@ ROOM_BORDER = (109, 117, 129)
 TABLE = (139, 94, 60)
 CAN = (168, 173, 179)
 BOX = (171, 132, 82)
+BOX_OPEN = (196, 162, 106)
 GOAL = (99, 179, 124)
 SWITCH = (165, 101, 196)
+LAVA = (208, 86, 52)
+WATER = (70, 128, 218)
+BRIDGE = (185, 150, 96)
+MOVING_OBSTACLE = (110, 78, 154)
+DISTRACTOR = (130, 136, 148)
 TEXT = (236, 239, 244)
 MUTED = (148, 163, 184)
 SUCCESS = (72, 187, 120)
@@ -206,7 +212,7 @@ def _draw_doors(screen: pygame.Surface, world: World) -> None:
 
 def _draw_objects(screen: pygame.Surface, world: World) -> None:
     for obj in world.objects.values():
-        if obj.carried:
+        if obj.carried or obj.hidden:
             continue
 
         x, y = obj.position
@@ -220,7 +226,18 @@ def _draw_objects(screen: pygame.Surface, world: World) -> None:
         elif obj.type == EntityType.CAN:
             pygame.draw.circle(screen, CAN, center, TILE // 5)
         elif obj.type == EntityType.BOX:
-            pygame.draw.rect(screen, BOX, rect.inflate(-10, -10), border_radius=4)
+            if bool(obj.state.get("open", False)):
+                inset = rect.inflate(-8, -8)
+                pygame.draw.rect(screen, BOX_OPEN, inset, width=2, border_radius=4)
+                pygame.draw.line(
+                    screen,
+                    BOX_OPEN,
+                    (inset.left + 4, inset.top + 5),
+                    (inset.right - 4, inset.top + 5),
+                    2,
+                )
+            else:
+                pygame.draw.rect(screen, BOX, rect.inflate(-10, -10), border_radius=4)
         elif obj.type == EntityType.KEY:
             color = _color_for_named_value(obj.color, fallback=(238, 214, 64))
             pygame.draw.circle(screen, color, (center[0] - 4, center[1]), 5, width=2)
@@ -236,6 +253,29 @@ def _draw_objects(screen: pygame.Surface, world: World) -> None:
             pygame.draw.rect(screen, GOAL, rect.inflate(-6, -6), width=3, border_radius=4)
         elif obj.type == EntityType.SWITCH:
             pygame.draw.rect(screen, SWITCH, rect.inflate(-12, -12), border_radius=6)
+        elif obj.type == EntityType.LAVA:
+            pygame.draw.rect(screen, LAVA, rect.inflate(-2, -2), border_radius=2)
+            pygame.draw.circle(screen, (245, 183, 69), center, TILE // 8)
+        elif obj.type == EntityType.WATER:
+            pygame.draw.rect(screen, WATER, rect.inflate(-2, -2), border_radius=2)
+            pygame.draw.arc(
+                screen,
+                (164, 203, 245),
+                rect.inflate(-6, -10),
+                0.0,
+                3.14,
+                2,
+            )
+        elif obj.type == EntityType.BRIDGE:
+            pygame.draw.rect(screen, BRIDGE, rect.inflate(-10, -12), border_radius=4)
+            pygame.draw.line(
+                screen, (230, 214, 183), (rect.left + 6, center[1]), (rect.right - 6, center[1]), 2
+            )
+        elif obj.type == EntityType.MOVING_OBSTACLE:
+            pygame.draw.rect(screen, MOVING_OBSTACLE, rect.inflate(-10, -10), border_radius=4)
+            pygame.draw.circle(screen, (232, 234, 240), center, TILE // 8)
+        elif obj.type == EntityType.DISTRACTOR:
+            pygame.draw.circle(screen, DISTRACTOR, center, TILE // 4)
         else:
             obj_def = get_object_def(obj.type)
             if obj_def is not None:
@@ -269,10 +309,12 @@ def _draw_hud(
 
     goal_text = goal_label(world.spec.active_goal, world.spec.mission)
     inventory_text = ", ".join(world.inventory) if world.inventory else "empty"
-    status_text = "SUCCESS" if world.success else ("RUNNING" if not world.done else "DONE")
-    status_color = SUCCESS if world.success else MUTED
-    if world.done and not world.success:
-        status_color = FAILURE
+    status_text = (
+        "SUCCESS"
+        if world.success
+        else ("FAILED" if world.failed else ("RUNNING" if not world.done else "DONE"))
+    )
+    status_color = SUCCESS if world.success else FAILURE if world.failed else MUTED
 
     status_surface = font.render(status_text, True, status_color)
     prompt_width = max(120, hud_rect.width - status_surface.get_width() - 36)
@@ -285,6 +327,8 @@ def _draw_hud(
         (small_font, MUTED, f"Step count: {world.step_count}", 84),
         (small_font, MUTED, f"Last event: {world.last_event or 'none'}", 106),
     ]
+    if world.failed:
+        lines.append((small_font, FAILURE, f"Failure: {world.failure_reason or 'unknown'}", 128))
     for current_font, color, label, y in lines:
         screen.blit(current_font.render(label, True, color), (12, hud_top + y))
 

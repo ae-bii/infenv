@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from infenv.registry.objects import get_object_def
 from infenv.schema import EntityType, GoalSpec, GoalType, Position, SceneSpec
@@ -48,6 +48,9 @@ class ObjectRuntime(BaseModel):
     on: str | None = None
     pickup: bool = False
     carried: bool = False
+    state: dict[str, object] = Field(default_factory=dict)
+    contains: str | None = None
+    hidden: bool = False
 
 
 class Observation(BaseModel):
@@ -74,8 +77,14 @@ class World:
         self.step_count = 0
         self.done = False
         self.success = False
+        self.failed = False
+        self.failure_reason = None
         self.event_log: list[str] = []
         self.last_event: str | None = None
+
+        contained_ids = {
+            obj.contains for obj in self._initial_spec.objects if obj.contains is not None
+        }
 
         self.doors = {
             door.id: DoorRuntime(
@@ -96,6 +105,9 @@ class World:
                 on=obj.on,
                 pickup=obj.pickup if obj.pickup is not None else False,
                 carried=obj.id in self.inventory,
+                state=dict(obj.state),
+                contains=obj.contains,
+                hidden=bool(obj.state.get("hidden", False)) or obj.id in contained_ids,
             )
             for obj in self._initial_spec.objects
         }
@@ -113,6 +125,8 @@ class World:
         clone.step_count = self.step_count
         clone.done = self.done
         clone.success = self.success
+        clone.failed = self.failed
+        clone.failure_reason = self.failure_reason
         clone.event_log = list(self.event_log)
         clone.last_event = self.last_event
         clone.doors = {door_id: door.model_copy(deep=True) for door_id, door in self.doors.items()}
@@ -143,6 +157,9 @@ class World:
                     obj.position,
                     obj.on,
                     obj.carried,
+                    obj.hidden,
+                    obj.contains,
+                    _freeze_value(obj.state),
                 )
                 for obj in self.objects.values()
             )
@@ -154,11 +171,13 @@ class World:
             object_state,
             self.done,
             self.success,
+            self.failed,
+            self.failure_reason,
         )
 
     def step(self, action: Action) -> Observation:
         """Advance the world by one action."""
-        if self.done and action != Action.WAIT:
+        if self.done:
             return self.observe()
 
         self.step_count += 1
@@ -175,7 +194,12 @@ class World:
         elif action == Action.WAIT:
             self._record_unique_event("wait")
 
-        self._update_goal_status()
+        if not self.failed:
+            self._step_dynamic_objects()
+        if not self.failed:
+            self._update_goal_status()
+        else:
+            self.done = True
         return self.observe()
 
     def observe(self) -> Observation:
@@ -199,13 +223,19 @@ class World:
                     "on": obj.on,
                     "pickup": obj.pickup,
                     "carried": obj.carried,
+                    "state": dict(obj.state),
+                    "contains": obj.contains,
+                    "hidden": obj.hidden,
                 }
                 for object_id, obj in self.objects.items()
+                if not obj.hidden
             },
             "events": list(self.event_log),
             "step_count": self.step_count,
             "done": self.done,
             "success": self.success,
+            "failed": self.failed,
+            "failure_reason": self.failure_reason,
             "last_event": self.last_event,
         }
         return Observation(symbolic=symbolic, grid=self._grid_rows())
@@ -223,6 +253,10 @@ class World:
         }[action]
         target = (self.agent_position[0] + delta[0], self.agent_position[1] + delta[1])
 
+        if self._moving_obstacle_at(target) is not None:
+            self._fail("moving_obstacle_hit_agent")
+            return
+
         if not self._in_bounds(target) or self._is_blocked(target):
             self._record_unique_event("blocked")
             return
@@ -233,6 +267,8 @@ class World:
             self._record_unique_event(f"entered_room:{new_room_id}")
         self._current_room_id = new_room_id
         self._record_unique_event(f"moved:{action.value}")
+        if self._lava_at(target) is not None:
+            self._fail("stepped_on_lava")
 
     def _pickup(self) -> None:
         for obj in self._pickup_candidates():
@@ -284,12 +320,20 @@ class World:
             self._record_unique_event(("opened" if door.open else "closed") + f":{door.id}")
             return
 
+        for box in self._adjacent_boxes():
+            if bool(box.state.get("open", False)):
+                continue
+            box.state["open"] = True
+            self._reveal_container_contents(box)
+            self._record_unique_event(f"opened:{box.id}")
+            return
+
         self._record_unique_event("toggle_failed")
 
     def _pickup_candidates(self) -> list[ObjectRuntime]:
         candidates: list[ObjectRuntime] = []
         for obj in self.objects.values():
-            if obj.carried or not obj.pickup:
+            if obj.carried or obj.hidden or not obj.pickup:
                 continue
             if obj.on is not None:
                 if self._is_adjacent_or_same(self.agent_position, obj.position):
@@ -298,13 +342,25 @@ class World:
                 self.agent_position, obj.position
             ):
                 candidates.append(obj)
-        return candidates
+        return sorted(
+            candidates, key=lambda obj: (obj.type == EntityType.BOX, obj.type != EntityType.KEY)
+        )
 
     def _adjacent_doors(self) -> list[DoorRuntime]:
         return [
             door
             for door in self.doors.values()
             if self._is_adjacent(self.agent_position, door.position)
+        ]
+
+    def _adjacent_boxes(self) -> list[ObjectRuntime]:
+        return [
+            obj
+            for obj in self.objects.values()
+            if not obj.carried
+            and not obj.hidden
+            and obj.type == EntityType.BOX
+            and self._is_adjacent(self.agent_position, obj.position)
         ]
 
     def _has_matching_key(self, door: DoorRuntime) -> bool:
@@ -322,6 +378,17 @@ class World:
                 return obj
         return None
 
+    def _moving_obstacle_at(self, position: Position) -> ObjectRuntime | None:
+        for obj in self.objects.values():
+            if (
+                obj.type == EntityType.MOVING_OBSTACLE
+                and not obj.carried
+                and not obj.hidden
+                and obj.position == position
+            ):
+                return obj
+        return None
+
     def _is_blocked(self, position: Position, ignore_object_id: str | None = None) -> bool:
         if position not in self.base_walkable_positions:
             return True
@@ -331,11 +398,18 @@ class World:
             return True
 
         for obj in self.objects.values():
-            if obj.id == ignore_object_id or obj.carried:
+            if obj.id == ignore_object_id or obj.carried or obj.hidden:
                 continue
             if obj.position != position:
                 continue
-            if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}:
+            if obj.type == EntityType.BOX and bool(obj.state.get("open", False)):
+                continue
+            if obj.type in {
+                EntityType.WALL,
+                EntityType.TABLE,
+                EntityType.BOX,
+                EntityType.MOVING_OBSTACLE,
+            } or bool(obj.state.get("blocking", False)):
                 return True
         return False
 
@@ -394,7 +468,11 @@ class World:
         for obj in self.objects.values():
             if obj.carried:
                 continue
+            if obj.hidden:
+                continue
             glyph = glyphs.get(obj.type)
+            if obj.type == EntityType.BOX and bool(obj.state.get("open", False)):
+                glyph = "o"
             if glyph is None:
                 obj_def = get_object_def(obj.type)
                 glyph = obj_def.render_glyph if obj_def is not None else "?"
@@ -412,7 +490,7 @@ class World:
     def _update_goal_status(self) -> None:
         goal = self._initial_spec.active_goal
         self.success = goal_is_satisfied(self, goal)
-        self.done = self.success
+        self.done = self.success or self.failed
         if self.success:
             if isinstance(goal, GoalSpec):
                 if goal.type == GoalType.GOTO_OBJECT and goal.target is not None:
@@ -427,6 +505,75 @@ class World:
 
     def _goal_satisfied(self, goal: GoalSpec) -> bool:
         return goal_is_satisfied(self, goal)
+
+    def _step_dynamic_objects(self) -> None:
+        moving_objects = sorted(
+            (
+                obj
+                for obj in self.objects.values()
+                if obj.type == EntityType.MOVING_OBSTACLE and not obj.carried and not obj.hidden
+            ),
+            key=lambda obj: obj.id,
+        )
+        for obj in moving_objects:
+            dx, dy = _movement_delta(obj.state)
+            if dx == 0 and dy == 0:
+                continue
+
+            moved = self._attempt_move_dynamic_object(obj, dx, dy)
+            if self.failed:
+                return
+            if moved:
+                continue
+
+            reverse_dx, reverse_dy = -dx, -dy
+            obj.state["velocity"] = [reverse_dx, reverse_dy]
+            self._attempt_move_dynamic_object(obj, reverse_dx, reverse_dy)
+            if self.failed:
+                return
+
+    def _attempt_move_dynamic_object(self, obj: ObjectRuntime, dx: int, dy: int) -> bool:
+        target = (obj.position[0] + dx, obj.position[1] + dy)
+        if target == self.agent_position:
+            self._fail("moving_obstacle_hit_agent")
+            return False
+        if not self._in_bounds(target) or self._is_blocked(target, ignore_object_id=obj.id):
+            return False
+        obj.position = target
+        obj.state["velocity"] = [dx, dy]
+        return True
+
+    def _reveal_container_contents(self, container: ObjectRuntime) -> None:
+        contained_id = container.contains
+        if contained_id is None:
+            return
+        contained = self.objects.get(contained_id)
+        if contained is None:
+            return
+        contained.hidden = False
+        contained.position = container.position
+        contained.on = None
+        contained.state["hidden"] = False
+        self._record_unique_event(f"revealed:{contained.id}")
+
+    def _lava_at(self, position: Position) -> ObjectRuntime | None:
+        for obj in self.objects.values():
+            if (
+                obj.type == EntityType.LAVA
+                and not obj.carried
+                and not obj.hidden
+                and obj.position == position
+            ):
+                return obj
+        return None
+
+    def _fail(self, reason: str) -> None:
+        if self.failed:
+            return
+        self.failed = True
+        self.failure_reason = reason
+        self.done = True
+        self._record_unique_event(f"failure:{reason}")
 
     def _room_id_at(self, position: Position) -> str | None:
         for room in self.spec.rooms:
@@ -450,3 +597,33 @@ class World:
     def _in_bounds(self, position: Position) -> bool:
         x, y = position
         return 0 <= x < self.spec.width and 0 <= y < self.spec.height
+
+
+def _freeze_value(value: object) -> object:
+    if isinstance(value, dict):
+        return tuple(sorted((key, _freeze_value(nested)) for key, nested in value.items()))
+    if isinstance(value, list):
+        return tuple(_freeze_value(item) for item in value)
+    if isinstance(value, tuple):
+        return tuple(_freeze_value(item) for item in value)
+    if isinstance(value, set):
+        return tuple(sorted(_freeze_value(item) for item in value))
+    return value
+
+
+def _movement_delta(state: dict[str, object]) -> tuple[int, int]:
+    velocity = state.get("velocity")
+    if isinstance(velocity, (list, tuple)) and len(velocity) == 2:
+        dx, dy = velocity
+        if isinstance(dx, int) and isinstance(dy, int):
+            return dx, dy
+
+    direction = state.get("direction")
+    if isinstance(direction, str):
+        normalized = direction.strip().lower()
+        if normalized == "horizontal":
+            return (1, 0)
+        if normalized == "vertical":
+            return (0, 1)
+
+    return (0, 0)

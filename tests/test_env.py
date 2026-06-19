@@ -5,6 +5,7 @@ import numpy as np
 from infenv.cli import main
 from infenv.env import InfEnv
 from infenv.generator import generate_scene
+from infenv.observations import GRID_CHANNELS
 from infenv.parser import parse_prompt
 from infenv.renderer import HumanViewer
 from infenv.world import Action
@@ -75,7 +76,7 @@ def test_infenv_supports_grid_rgb_and_multimodal_observations() -> None:
     assert grid_obs.shape[1] == scene.width
     assert isinstance(rgb_obs, np.ndarray)
     assert rgb_obs.shape[2] == 3
-    assert grid_obs.shape[2] == 10
+    assert grid_obs.shape[2] == len(GRID_CHANNELS)
     assert "goal_text" in multimodal_obs
     assert "rgb" in multimodal_obs
     assert "symbolic" in multimodal_obs

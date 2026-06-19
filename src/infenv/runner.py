@@ -26,6 +26,7 @@ class TraceEntry(TypedDict):
     success: bool
     agent_position: tuple[int, int] | None
     inventory: list[str]
+    failure_reason: str | None
     terminated: bool
     truncated: bool
 
@@ -96,6 +97,7 @@ class PolicyRunner:
                     "success": bool(info.get("success", False)),
                     "agent_position": info.get("agent_position"),
                     "inventory": list(info.get("inventory", [])),
+                    "failure_reason": info.get("failure_reason"),
                     "terminated": terminated,
                     "truncated": truncated,
                 }

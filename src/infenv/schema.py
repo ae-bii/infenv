@@ -257,6 +257,13 @@ class SceneSpec(InfEnvModel):
             self._validate_in_bounds(obj.position, f"object {obj.id}")
             if obj.on is not None and obj.on not in object_ids:
                 raise ValueError(f"object {obj.id} references unknown support object: {obj.on}")
+            if obj.contains is not None:
+                if obj.contains not in object_ids:
+                    raise ValueError(
+                        f"object {obj.id} references unknown contained object: {obj.contains}"
+                    )
+                if obj.contains == obj.id:
+                    raise ValueError(f"object {obj.id} cannot contain itself")
 
         self._validate_in_bounds(self.agent.position, "agent")
 
