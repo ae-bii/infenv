@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from random import Random
 from pathlib import Path
 
 from infenv.agent import solve_scene
 from infenv.batch import render_summary_table, run_batch
+from infenv.env import InfEnv
 from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.parser import parse_prompt
 from infenv.renderer import PlaySessionResult, play_scene
@@ -94,6 +96,14 @@ def build_parser() -> argparse.ArgumentParser:
     batch_parser.add_argument(
         "--save-dir", type=Path, default=None, help="Optional output directory"
     )
+
+    run_parser = subparsers.add_parser("run", help="Run a policy in the standard InfEnv wrapper")
+    run_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    run_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
+    run_parser.add_argument("--policy", default="random", help="Policy name to run")
+    run_parser.add_argument("--obs-mode", default="symbolic", help="Observation mode")
+    run_parser.add_argument("--reward-mode", default="sparse", help="Reward mode")
+    run_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
 
     return parser
 
@@ -206,6 +216,39 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "batch":
         result = run_batch(args.prompts, args.seeds, save_dir=args.save_dir)
         print(render_summary_table(result))
+        return 0
+
+    if args.command == "run":
+        scene = _build_scene(args.prompt, args.seed)
+        env = InfEnv(
+            scene,
+            obs_mode=args.obs_mode,
+            reward_mode=args.reward_mode,
+            max_steps=args.max_steps,
+        )
+        observation, info = env.reset(seed=args.seed)
+        terminated = False
+        truncated = False
+        reward = 0.0
+        rng = Random(args.seed)
+
+        if args.policy != "random":
+            parser.error(f"unsupported policy: {args.policy}")
+
+        actions = list(Action)
+        while not terminated and not truncated:
+            action = rng.choice(actions)
+            observation, reward, terminated, truncated, info = env.step(action)
+
+        print(f"policy: {args.policy}")
+        print(f"terminated: {terminated}")
+        print(f"truncated: {truncated}")
+        print(f"reward: {reward}")
+        print(f"steps: {info['step_count']}")
+        print(f"success: {info['success']}")
+        print(f"events: {len(info['events'])}")
+        _ = observation
+        env.close()
         return 0
 
     parser.error(f"unsupported command: {args.command}")
