@@ -110,7 +110,11 @@ def test_parse_prompt_uses_llm_adapter_when_enabled(monkeypatch) -> None:
     def fake_openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, object]:
         assert api_key == "test-key"
         assert payload["model"] == parser.DEFAULT_LLM_MODEL
-        assert payload["input"][0]["content"] == parser.LLM_PARSE_SYSTEM_PROMPT
+        assert payload["instructions"] == parser.LLM_PARSE_SYSTEM_PROMPT
+        assert (
+            payload["input"]
+            == "seed=11\nprompt=generate a maze with a blue key, a locked blue door, and a goal tile behind the door."
+        )
         return {
             "output_text": json.dumps(
                 {

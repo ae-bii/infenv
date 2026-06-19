@@ -121,22 +121,13 @@ class LLMSpecSceneGenerator:
             raise RuntimeError(msg) from exc
 
         base_url = get_openai_base_url()
-        if base_url is None:
-            client = openai_module.OpenAI()
-        else:
-            client = openai_module.OpenAI(base_url=base_url)
+        client = (
+            openai_module.OpenAI() if base_url is None else openai_module.OpenAI(base_url=base_url)
+        )
         response = client.responses.create(
             model=self.model,
-            input=[
-                {
-                    "role": "system",
-                    "content": LLM_SPEC_SYSTEM_PROMPT,
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
-            ],
+            instructions=LLM_SPEC_SYSTEM_PROMPT,
+            input=prompt,
         )
         text = getattr(response, "output_text", None)
         if text:

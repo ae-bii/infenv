@@ -48,7 +48,7 @@ running commands with:
 set -a; source .env; set +a
 ```
 
-The template covers `INFENV_USE_LLM`, `INFENV_LLM_MODEL`, and commented examples
+The template covers `INFENV_USE_LLM`, `INFENV_LLM_MODEL`, and editable entries
 for `OPENAI_API_KEY`, `OPENAI_BASE_URL` for OpenAI-compatible API roots,
 `SDL_VIDEODRIVER`, and `UV_CACHE_DIR`.
 

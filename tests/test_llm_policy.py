@@ -32,9 +32,11 @@ def test_llm_policy_passes_openai_base_url(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
 
     captured: dict[str, str] = {}
+    create_kwargs: dict[str, object] = {}
 
     class FakeResponses:
         def create(self, **kwargs):  # noqa: ANN003
+            create_kwargs.update(kwargs)
             return SimpleNamespace(output_text="WAIT")
 
     class FakeOpenAI:
@@ -51,3 +53,4 @@ def test_llm_policy_passes_openai_base_url(monkeypatch) -> None:
 
     assert policy.act({"agent": {"position": [1, 1]}}) == GridAction("WAIT")
     assert captured["base_url"] == "https://example.com/v1"
+    assert isinstance(create_kwargs["input"], str)

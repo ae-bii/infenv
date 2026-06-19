@@ -269,13 +269,8 @@ def parse_prompt_with_llm(prompt: str, seed: int = 0) -> SceneRequest:
 
     payload = {
         "model": os.environ.get("INFENV_LLM_MODEL", DEFAULT_LLM_MODEL),
-        "input": [
-            {"role": "system", "content": LLM_PARSE_SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": f"seed={seed}\nprompt={prompt}",
-            },
-        ],
+        "instructions": LLM_PARSE_SYSTEM_PROMPT,
+        "input": f"seed={seed}\nprompt={prompt}",
         "text": {
             "format": {
                 "type": "json_schema",

@@ -12,6 +12,7 @@ from infenv.cli import main
 from infenv.generators import DeterministicSceneGenerator
 from infenv.generators import LLMSceneGenerator
 from infenv.generators import LLMSpecSceneGenerator
+from infenv.generators.llm_generator import LLM_SPEC_SYSTEM_PROMPT
 from infenv.generator import generate_scene
 from infenv.parser import parse_prompt_deterministic
 
@@ -69,9 +70,11 @@ def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
 
     expected = generate_scene(parse_prompt_deterministic(PROMPT, seed=2))
     captured: dict[str, str] = {}
+    create_kwargs: dict[str, object] = {}
 
     class FakeResponses:
         def create(self, **kwargs):  # noqa: ANN003
+            create_kwargs.update(kwargs)
             return SimpleNamespace(output_text=expected.model_dump_json())
 
     class FakeOpenAI:
@@ -88,6 +91,8 @@ def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
 
     assert scene.model_dump() == expected.model_dump()
     assert captured["base_url"] == "https://example.com/v1"
+    assert create_kwargs["instructions"] == LLM_SPEC_SYSTEM_PROMPT
+    assert create_kwargs["input"] == f"Seed: 2\n\nUser prompt:\n{PROMPT}"
 
 
 def test_generate_cli_supports_llm_generator_mock(tmp_path: Path, capsys) -> None:

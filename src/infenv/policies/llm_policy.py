@@ -8,8 +8,8 @@ from typing import Any
 
 from infenv.actions import GridAction
 from infenv.actions import GridActionName
-from infenv.openai_config import get_openai_base_url
 from infenv.policies.base import Policy
+from infenv.openai_config import get_openai_base_url
 from pydantic import BaseModel
 
 VALID_ACTIONS: tuple[GridActionName, ...] = (
@@ -114,18 +114,12 @@ class LLMPolicy(Policy):
             raise RuntimeError(msg) from exc
 
         base_url = get_openai_base_url()
-        if base_url is None:
-            client = openai_module.OpenAI()
-        else:
-            client = openai_module.OpenAI(base_url=base_url)
+        client = (
+            openai_module.OpenAI() if base_url is None else openai_module.OpenAI(base_url=base_url)
+        )
         response = client.responses.create(
             model=self.model,
-            input=[
-                {
-                    "role": "user",
-                    "content": prompt,
-                }
-            ],
+            input=prompt,
         )
         text = getattr(response, "output_text", None)
         if text:
