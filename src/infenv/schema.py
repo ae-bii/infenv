@@ -449,7 +449,7 @@ def _goal_predicate_satisfied(world: Any, predicate: str, args: dict[str, object
     doors = getattr(world, "doors", {})
 
     if normalized in {"has", "picked_up"}:
-        object_id = _first_reference_value(args, "object", "target", "item", "required_item")
+        object_id = _first_reference_value(args, "object", "target", "item", "required_item", "cue")
         return object_id is not None and (
             object_id in inventory
             or any(event == f"picked_up:{object_id}" for event in getattr(world, "event_log", []))
@@ -494,7 +494,7 @@ def _goal_predicate_satisfied(world: Any, predicate: str, args: dict[str, object
         return target_position is not None and _is_adjacent(agent_position, target_position)
 
     if normalized == "object_near":
-        object_id = _first_reference_value(args, "object", "source", "item")
+        object_id = _first_reference_value(args, "object", "source", "item", "cue")
         target_id = _first_reference_value(args, "target", "door", "cue")
         if object_id is None or target_id is None:
             return False
@@ -505,7 +505,7 @@ def _goal_predicate_satisfied(world: Any, predicate: str, args: dict[str, object
         return _positions_near(getattr(source, "position", None), getattr(target, "position", None))
 
     if normalized == "object_on":
-        object_id = _first_reference_value(args, "object", "source", "item")
+        object_id = _first_reference_value(args, "object", "source", "item", "cue")
         target_id = _first_reference_value(args, "target", "door", "cue")
         if object_id is None or target_id is None:
             return False

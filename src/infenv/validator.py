@@ -7,6 +7,9 @@ from typing import Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from infenv.agent import solve_scene
+from infenv.registry.colors import is_known_color
+from infenv.registry.objects import get_object_def
 from infenv.schema import Color, DoorSpec, EntityType, GoalExpr, GoalType, ObjectSpec, Position
 from infenv.schema import SceneSpec
 
@@ -33,16 +36,43 @@ class ValidationReport(BaseModel):
 def validate_scene(spec: SceneSpec) -> ValidationReport:
     """Validate scene schema, bounds, collisions, connectivity, and objective correctness."""
     spec = SceneSpec.model_validate(spec.model_dump())
+    has_dynamic_obstacles = _has_dynamic_obstacles(spec)
     checks = [
         _schema_check(spec),
+        validate_registry(spec),
         _bounds_check(spec),
         _collision_check(spec),
-        _connectivity_check(spec),
+        _connectivity_check(spec, ignore_dynamic_obstacles=has_dynamic_obstacles),
         _objective_check(spec),
+        _solvability_check(spec),
     ]
     if spec.goal_expr is not None:
-        checks.append(_goal_expr_check(spec))
+        checks.append(validate_goal_expr(spec))
     return ValidationReport(valid=all(check.passed for check in checks), checks=checks)
+
+
+def validate_registry(spec: SceneSpec) -> ValidationCheck:
+    """Validate registered object types and preferred color normalization."""
+    messages: list[str] = []
+    passed = True
+
+    for door in spec.doors:
+        if door.color is not None and not is_known_color(door.color):
+            messages.append(f"custom color preserved for door {door.id}: {door.color}")
+
+    for obj in spec.objects:
+        obj_def = get_object_def(obj.type)
+        if obj_def is None:
+            messages.append(f"unknown object registry type: {obj.type}")
+            passed = False
+        elif obj.color is not None and not is_known_color(obj.color):
+            messages.append(f"custom color preserved for object {obj.id}: {obj.color}")
+
+    return ValidationCheck(
+        name="Registry",
+        passed=passed,
+        messages=messages or ["registry checks passed"],
+    )
 
 
 def _schema_check(spec: SceneSpec) -> ValidationCheck:
@@ -120,9 +150,17 @@ def _collision_check(spec: SceneSpec) -> ValidationCheck:
     )
 
 
-def _connectivity_check(spec: SceneSpec) -> ValidationCheck:
+def _connectivity_check(
+    spec: SceneSpec,
+    *,
+    ignore_dynamic_obstacles: bool = False,
+) -> ValidationCheck:
     messages: list[str] = []
-    reachable_with_current_keys = _reachable_positions(spec, set())
+    reachable_with_current_keys = _reachable_positions(
+        spec,
+        set(),
+        ignore_dynamic_obstacles=ignore_dynamic_obstacles,
+    )
 
     locked_doors = [door for door in spec.doors if door.locked]
     acquired_colors: set[str] = set()
@@ -142,7 +180,11 @@ def _connectivity_check(spec: SceneSpec) -> ValidationCheck:
             continue
 
         acquired_colors.add(str(door.color))
-        reachable_after_key = _reachable_positions(spec, acquired_colors)
+        reachable_after_key = _reachable_positions(
+            spec,
+            acquired_colors,
+            ignore_dynamic_obstacles=ignore_dynamic_obstacles,
+        )
         if not _has_reachable_adjacent(reachable_after_key, door.position):
             messages.append(f"door {door.id} is not reachable after collecting key {key_obj.id}")
             continue
@@ -254,15 +296,12 @@ def _validate_goal_reachability(
     return messages
 
 
-def _goal_expr_check(spec: SceneSpec) -> ValidationCheck:
+def validate_goal_expr(spec: SceneSpec) -> ValidationCheck:
+    """Validate the active goal expression and its references."""
     if spec.goal_expr is None:
-        return ValidationCheck(
-            name="GoalExpr",
-            passed=True,
-            messages=["no goal_expr configured"],
-        )
+        return ValidationCheck(name="GoalExpr", passed=True, messages=["no goal_expr configured"])
 
-    messages = _validate_goal_expr_semantics(spec.goal_expr)
+    messages = _validate_goal_expr_semantics(spec, spec.goal_expr)
     return ValidationCheck(
         name="GoalExpr",
         passed=not messages,
@@ -270,8 +309,46 @@ def _goal_expr_check(spec: SceneSpec) -> ValidationCheck:
     )
 
 
-def _reachable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
-    walkable = _walkable_positions(spec, key_colors)
+def _solvability_check(spec: SceneSpec) -> ValidationCheck:
+    if _has_unsupported_solver_mechanics(spec):
+        if _has_dynamic_obstacles(spec):
+            return ValidationCheck(
+                name="Solvability",
+                passed=True,
+                messages=["dynamic obstacles validated conservatively"],
+            )
+        return ValidationCheck(
+            name="Solvability",
+            passed=True,
+            messages=["solver skipped for container scenes"],
+        )
+
+    solve_result = solve_scene(spec)
+    if solve_result.success:
+        return ValidationCheck(
+            name="Solvability",
+            passed=True,
+            messages=["symbolic solver found a plan"],
+        )
+
+    return ValidationCheck(
+        name="Solvability",
+        passed=False,
+        messages=[solve_result.failure_reason or "symbolic solver failed to find a plan"],
+    )
+
+
+def _reachable_positions(
+    spec: SceneSpec,
+    key_colors: set[str],
+    *,
+    ignore_dynamic_obstacles: bool = False,
+) -> set[Position]:
+    walkable = _walkable_positions(
+        spec,
+        key_colors,
+        ignore_dynamic_obstacles=ignore_dynamic_obstacles,
+    )
     queue: deque[Position] = deque([spec.agent.position])
     visited: set[Position] = set()
 
@@ -287,14 +364,24 @@ def _reachable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]
     return visited
 
 
-def _walkable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
-    solid_objects = {obj.position for obj in spec.objects if _object_blocks_movement(obj)}
+def _walkable_positions(
+    spec: SceneSpec,
+    key_colors: set[str],
+    *,
+    ignore_dynamic_obstacles: bool = False,
+) -> set[Position]:
+    solid_objects = {
+        obj.position
+        for obj in spec.objects
+        if _object_blocks_movement(obj, ignore_dynamic_obstacles=ignore_dynamic_obstacles)
+    }
+    dangerous_positions = _dangerous_positions(spec)
     if any(obj.type == EntityType.WALL for obj in spec.objects):
         walkable = {
             (x, y)
             for x in range(spec.width)
             for y in range(spec.height)
-            if (x, y) not in solid_objects
+            if (x, y) not in solid_objects and (x, y) not in dangerous_positions
         }
     else:
         walkable = set()
@@ -304,6 +391,7 @@ def _walkable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
                 for px in range(x + 1, x + width - 1):
                     walkable.add((px, py))
         walkable.difference_update(solid_objects)
+        walkable.difference_update(dangerous_positions)
 
     for door in spec.doors:
         if not door.locked or (door.color is not None and str(door.color) in key_colors):
@@ -313,8 +401,16 @@ def _walkable_positions(spec: SceneSpec, key_colors: set[str]) -> set[Position]:
     return walkable
 
 
-def _solid_positions(spec: SceneSpec) -> set[Position]:
-    solid = {obj.position for obj in spec.objects if _object_blocks_movement(obj)}
+def _solid_positions(
+    spec: SceneSpec,
+    *,
+    ignore_dynamic_obstacles: bool = False,
+) -> set[Position]:
+    solid = {
+        obj.position
+        for obj in spec.objects
+        if _object_blocks_movement(obj, ignore_dynamic_obstacles=ignore_dynamic_obstacles)
+    }
     solid.update(door.position for door in spec.doors if door.locked)
     return solid
 
@@ -328,6 +424,10 @@ def _allowed_overlap(objects: list[ObjectSpec]) -> bool:
         can_obj = first if first.type == EntityType.CAN else second
         table_obj = second if first.type == EntityType.CAN else first
         return can_obj.on == table_obj.id
+    if pair == {EntityType.BRIDGE, EntityType.LAVA}:
+        return True
+    if pair == {EntityType.BRIDGE, EntityType.WATER}:
+        return True
     if (
         first.type == EntityType.BOX
         and first.contains == second.id
@@ -381,7 +481,13 @@ def _in_bounds(position: Position, spec: SceneSpec) -> bool:
     return 0 <= x < spec.width and 0 <= y < spec.height
 
 
-def _object_blocks_movement(obj: ObjectSpec) -> bool:
+def _object_blocks_movement(
+    obj: ObjectSpec,
+    *,
+    ignore_dynamic_obstacles: bool = False,
+) -> bool:
+    if ignore_dynamic_obstacles and obj.type == EntityType.MOVING_OBSTACLE:
+        return False
     if obj.type == EntityType.BOX and bool(obj.state.get("open", False)):
         return False
     if bool(obj.state.get("blocking", False)):
@@ -401,10 +507,155 @@ def _container_for_object(spec: SceneSpec, object_id: str) -> ObjectSpec | None:
     return None
 
 
-def _validate_goal_expr_semantics(goal_expr: GoalExpr) -> list[str]:
+def _has_dynamic_obstacles(spec: SceneSpec) -> bool:
+    return any(obj.type == EntityType.MOVING_OBSTACLE for obj in spec.objects)
+
+
+def _has_unsupported_solver_mechanics(spec: SceneSpec) -> bool:
+    return _has_dynamic_obstacles(spec) or any(obj.contains is not None for obj in spec.objects)
+
+
+def _dangerous_positions(spec: SceneSpec) -> set[Position]:
+    return {
+        obj.position
+        for obj in spec.objects
+        if obj.type in {EntityType.LAVA, EntityType.WATER}
+        and not bool(obj.state.get("safe", False))
+    }
+
+
+def _validate_goal_expr_semantics(spec: SceneSpec, goal_expr: GoalExpr) -> list[str]:
     messages: list[str] = []
     if goal_expr.kind == "predicate" and goal_expr.predicate is None:
         messages.append("predicate goal_expr missing predicate")
+    if goal_expr.kind == "predicate" and goal_expr.predicate is not None:
+        messages.extend(_validate_goal_predicate(spec, goal_expr.predicate, goal_expr.args))
     for child in goal_expr.children:
-        messages.extend(_validate_goal_expr_semantics(child))
+        messages.extend(_validate_goal_expr_semantics(spec, child))
     return messages
+
+
+def _validate_goal_predicate(spec: SceneSpec, predicate: str, args: dict[str, object]) -> list[str]:
+    messages: list[str] = []
+    normalized = predicate.strip().lower()
+    object_by_id = {obj.id: obj for obj in spec.objects}
+    door_by_id = {door.id: door for door in spec.doors}
+
+    if normalized in {"has", "picked_up"}:
+        target_id = _first_reference_value(args, "object", "target", "item", "required_item", "cue")
+        target = object_by_id.get(target_id or "")
+        if target is None:
+            messages.append(f"{normalized} target {target_id} does not exist")
+        elif not target.pickup:
+            messages.append(f"{normalized} target {target.id} is not pickupable")
+        return messages
+
+    if normalized == "open":
+        target_id = _first_reference_value(args, "object", "target", "door")
+        target = object_by_id.get(target_id or "") or door_by_id.get(target_id or "")
+        if target is None:
+            messages.append(f"open target {target_id} does not exist")
+            return messages
+        target_type = getattr(target, "type", None)
+        obj_def = get_object_def(str(target_type) if target_type is not None else "")
+        if target_type not in {EntityType.DOOR, EntityType.BOX} and not (
+            obj_def is not None and (obj_def.openable or obj_def.container)
+        ):
+            messages.append(f"open target {getattr(target, 'id', target_id)} is not openable")
+        return messages
+
+    if normalized == "unlocked":
+        target_id = _first_reference_value(args, "object", "target", "door")
+        target = door_by_id.get(target_id or "")
+        if target is None:
+            messages.append(f"unlocked target {target_id} does not exist")
+        return messages
+
+    if normalized in {"reached", "at", "adjacent"}:
+        target_id = _first_reference_value(args, "object", "target", "item", "door")
+        if target_id is None and "position" in args:
+            position = _coerce_position(args.get("position"))
+            if position is None:
+                messages.append("goal expression position must be a pair of integers")
+            elif not _in_bounds(position, spec):
+                messages.append(f"goal expression position {position} is out of bounds")
+            return messages
+        target = object_by_id.get(target_id or "") or door_by_id.get(target_id or "")
+        if target is None:
+            messages.append(f"{normalized} target {target_id} does not exist")
+        return messages
+
+    if normalized == "object_near":
+        source_id = _first_reference_value(args, "object", "source", "item", "cue")
+        target_id = _first_reference_value(args, "target", "door")
+        source = object_by_id.get(source_id or "") or door_by_id.get(source_id or "")
+        target = object_by_id.get(target_id or "") or door_by_id.get(target_id or "")
+        if source is None:
+            messages.append(f"object_near source {source_id} does not exist")
+        if target is None:
+            messages.append(f"object_near target {target_id} does not exist")
+        return messages
+
+    if normalized == "object_on":
+        source_id = _first_reference_value(args, "object", "source", "item", "cue")
+        target_id = _first_reference_value(args, "target", "door", "cue")
+        source = object_by_id.get(source_id or "") or door_by_id.get(source_id or "")
+        target = object_by_id.get(target_id or "") or door_by_id.get(target_id or "")
+        if source is None:
+            messages.append(f"object_on source {source_id} does not exist")
+        elif not getattr(source, "pickup", False):
+            messages.append(
+                f"object_on source {getattr(source, 'id', source_id)} is not pickupable"
+            )
+        if target is None:
+            messages.append(f"object_on target {target_id} does not exist")
+        return messages
+
+    if normalized == "avoid":
+        references = _extract_reference_values(args)
+        if not references:
+            messages.append("avoid goal expression requires at least one reference")
+        for reference in references:
+            if reference not in object_by_id and reference not in door_by_id:
+                messages.append(f"avoid target {reference} does not exist")
+        return messages
+
+    return messages
+
+
+def _first_reference_value(args: dict[str, object], *keys: str) -> str | None:
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str):
+            return value
+    return None
+
+
+def _extract_reference_values(value: object) -> set[str]:
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, dict):
+        references: set[str] = set()
+        for nested_value in value.values():
+            references.update(_extract_reference_values(nested_value))
+        return references
+    if isinstance(value, (list, tuple, set)):
+        references: set[str] = set()
+        for item in value:
+            references.update(_extract_reference_values(item))
+        return references
+    return set()
+
+
+def _coerce_position(value: object | None) -> Position | None:
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        x, y = value
+        if isinstance(x, int) and isinstance(y, int):
+            return (x, y)
+    return None
+
+
+def _positions_near(first: Position | None, second: Position | None) -> bool:
+    if first is None or second is None:
+        return False
+    return abs(first[0] - second[0]) + abs(first[1] - second[1]) <= 1

@@ -148,4 +148,13 @@ def test_validate_cli_supports_json_output(tmp_path: Path, capsys) -> None:
 
     assert exit_code == 0
     assert payload["valid"] is True
-    assert len(payload["checks"]) == 5
+    assert len(payload["checks"]) >= 7
+    assert {check["name"] for check in payload["checks"]} >= {
+        "Schema",
+        "Registry",
+        "Bounds",
+        "Collision",
+        "Reachability",
+        "Objective",
+        "Solvability",
+    }
