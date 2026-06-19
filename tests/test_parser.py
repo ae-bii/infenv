@@ -242,3 +242,54 @@ def test_parse_prompt_uses_configured_openai_base_url(monkeypatch) -> None:
     assert request.family == "maze"
     assert request.goal.type == "reach_goal"
     assert request.seed == 11
+
+
+def test_parse_prompt_uses_configured_openai_timeout(monkeypatch) -> None:
+    monkeypatch.setenv("INFENV_USE_LLM", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_TIMEOUT_SECONDS", "12.5")
+
+    def fake_openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, object]:
+        return {
+            "output_text": json.dumps(
+                {
+                    "family": "rooms",
+                    "width": 16,
+                    "height": 12,
+                    "num_rooms": 2,
+                    "locked_doors": [],
+                    "objects": [],
+                    "goal": {
+                        "type": "pickup",
+                        "target": "can_1",
+                        "target_type": "can",
+                        "required_item_type": None,
+                    },
+                    "theme": "warehouse",
+                    "difficulty": 1,
+                    "seed": 7,
+                }
+            )
+        }
+
+    calls: dict[str, float] = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> bool:
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(fake_openai_parse_request({}, "")).encode("utf-8")
+
+    def fake_urlopen(request, timeout=30):  # noqa: ANN001
+        calls["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(parser.urllib_request, "urlopen", fake_urlopen)
+
+    parse_prompt_with_llm("make a warehouse with a can.", seed=7)
+
+    assert calls["timeout"] == 12.5

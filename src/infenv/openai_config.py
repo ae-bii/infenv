@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OPENAI_TIMEOUT_SECONDS = 30.0
 
 
 def get_openai_base_url() -> str | None:
@@ -17,12 +18,17 @@ def get_openai_base_url() -> str | None:
     return normalized or None
 
 
-def get_openai_client_kwargs() -> dict[str, str]:
-    """Return keyword arguments for an OpenAI client constructor."""
-    base_url = get_openai_base_url()
-    if base_url is None:
-        return {}
-    return {"base_url": base_url}
+def get_openai_timeout_seconds() -> float | None:
+    """Return the configured OpenAI request timeout, if any."""
+    timeout = os.environ.get("OPENAI_TIMEOUT_SECONDS")
+    if timeout is None:
+        return DEFAULT_OPENAI_TIMEOUT_SECONDS
+
+    normalized = timeout.strip()
+    if not normalized:
+        return None
+
+    return float(normalized)
 
 
 def get_openai_responses_url() -> str:

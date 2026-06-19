@@ -30,6 +30,7 @@ def test_llm_policy_rejects_unknown_provider() -> None:
 def test_llm_policy_passes_openai_base_url(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
+    monkeypatch.setenv("OPENAI_TIMEOUT_SECONDS", "12.5")
 
     captured: dict[str, str] = {}
     create_kwargs: dict[str, object] = {}
@@ -54,3 +55,4 @@ def test_llm_policy_passes_openai_base_url(monkeypatch) -> None:
     assert policy.act({"agent": {"position": [1, 1]}}) == GridAction("WAIT")
     assert captured["base_url"] == "https://example.com/v1"
     assert isinstance(create_kwargs["input"], str)
+    assert create_kwargs["timeout"] == 12.5

@@ -12,6 +12,7 @@ from urllib import error, request as urllib_request
 from pydantic import BaseModel, ConfigDict, Field
 
 from infenv.openai_config import get_openai_responses_url
+from infenv.openai_config import get_openai_timeout_seconds
 from infenv.schema import Color, GoalType
 
 
@@ -304,7 +305,10 @@ def _openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, An
         },
         method="POST",
     )
-    with urllib_request.urlopen(http_request, timeout=30) as response:
+    with urllib_request.urlopen(
+        http_request,
+        timeout=get_openai_timeout_seconds(),
+    ) as response:
         return json.loads(response.read().decode("utf-8"))
 
 

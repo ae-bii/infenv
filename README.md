@@ -50,7 +50,7 @@ set -a; source .env; set +a
 
 The template covers `INFENV_USE_LLM`, `INFENV_LLM_MODEL`, and editable entries
 for `OPENAI_API_KEY`, `OPENAI_BASE_URL` for OpenAI-compatible API roots,
-`SDL_VIDEODRIVER`, and `UV_CACHE_DIR`.
+`OPENAI_TIMEOUT_SECONDS`, `SDL_VIDEODRIVER`, and `UV_CACHE_DIR`.
 
 In sandboxed coding-agent environments, this form avoids cache permission issues:
 

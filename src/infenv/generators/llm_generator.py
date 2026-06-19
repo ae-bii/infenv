@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from infenv.generator import generate_scene
 from infenv.generators.deterministic import DeterministicSceneGenerator
 from infenv.openai_config import get_openai_base_url
+from infenv.openai_config import get_openai_timeout_seconds
 from infenv.parser import parse_prompt_with_llm
 from infenv.schema import SceneSpec
 
@@ -128,6 +129,7 @@ class LLMSpecSceneGenerator:
             model=self.model,
             instructions=LLM_SPEC_SYSTEM_PROMPT,
             input=prompt,
+            timeout=get_openai_timeout_seconds(),
         )
         text = getattr(response, "output_text", None)
         if text:

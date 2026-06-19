@@ -8,8 +8,9 @@ from typing import Any
 
 from infenv.actions import GridAction
 from infenv.actions import GridActionName
-from infenv.policies.base import Policy
 from infenv.openai_config import get_openai_base_url
+from infenv.openai_config import get_openai_timeout_seconds
+from infenv.policies.base import Policy
 from pydantic import BaseModel
 
 VALID_ACTIONS: tuple[GridActionName, ...] = (
@@ -120,6 +121,7 @@ class LLMPolicy(Policy):
         response = client.responses.create(
             model=self.model,
             input=prompt,
+            timeout=get_openai_timeout_seconds(),
         )
         text = getattr(response, "output_text", None)
         if text:

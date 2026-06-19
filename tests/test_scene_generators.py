@@ -67,6 +67,7 @@ def test_llm_spec_scene_generator_rejects_unknown_provider() -> None:
 def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
+    monkeypatch.setenv("OPENAI_TIMEOUT_SECONDS", "12.5")
 
     expected = generate_scene(parse_prompt_deterministic(PROMPT, seed=2))
     captured: dict[str, str] = {}
@@ -93,6 +94,7 @@ def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
     assert captured["base_url"] == "https://example.com/v1"
     assert create_kwargs["instructions"] == LLM_SPEC_SYSTEM_PROMPT
     assert create_kwargs["input"] == f"Seed: 2\n\nUser prompt:\n{PROMPT}"
+    assert create_kwargs["timeout"] == 12.5
 
 
 def test_generate_cli_supports_llm_generator_mock(tmp_path: Path, capsys) -> None:
