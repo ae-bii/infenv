@@ -21,11 +21,25 @@ from infenv.templates.multi_room import MultiRoomTemplate
 from infenv.templates.playground import PlaygroundTemplate
 from infenv.templates.put_near import PutNearTemplate
 from infenv.templates.red_blue_door import RedBlueDoorTemplate
-from infenv.templates.engine import SUPPORTED_TEMPLATE_NAMES
-from infenv.templates.engine import WAVE1_TEMPLATE_NAMES
-from infenv.templates.engine import generate_template_scene
 from infenv.templates.unlock import UnlockTemplate
 from infenv.templates.unlock_pickup import UnlockPickupTemplate
+
+
+def _engine_module():
+    from infenv.templates import engine as engine_module
+
+    return engine_module
+
+
+def generate_template_scene(*args, **kwargs):
+    return _engine_module().generate_template_scene(*args, **kwargs)
+
+
+def __getattr__(name: str):
+    if name in {"SUPPORTED_TEMPLATE_NAMES", "WAVE1_TEMPLATE_NAMES"}:
+        return getattr(_engine_module(), name)
+    raise AttributeError(name)
+
 
 __all__ = [
     "BlockedUnlockPickupTemplate",
