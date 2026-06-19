@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from random import Random
+import json
 from pathlib import Path
 
 from infenv.agent import solve_scene
@@ -11,6 +11,15 @@ from infenv.batch import render_summary_table, run_batch
 from infenv.env import InfEnv
 from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.parser import parse_prompt
+from infenv.policies import KeyboardPolicy
+from infenv.policies import LLMPolicy
+from infenv.policies import Policy
+from infenv.policies import RandomPolicy
+from infenv.policies import ReplayPolicy
+from infenv.policies import ScriptedPolicy
+from infenv.policies import VisionPolicyStub
+from infenv.runner import PolicyRunner
+from infenv.runner import PolicyRunResult
 from infenv.renderer import PlaySessionResult, play_scene
 from infenv.schema import SceneSpec
 from infenv.validator import validate_scene
@@ -105,6 +114,49 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--obs-radius", type=int, default=5, help="Local observation radius")
     run_parser.add_argument("--reward-mode", default="sparse", help="Reward mode")
     run_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
+    run_parser.add_argument("--trace", type=Path, default=None, help="Replay trace path")
+    run_parser.add_argument(
+        "--llm-provider",
+        default="mock",
+        help="LLM provider for llm policy",
+    )
+    run_parser.add_argument("--model", default="gpt-5.5", help="LLM model name")
+    run_parser.add_argument("--render", action="store_true", help="Save RGB frames")
+    run_parser.add_argument("--save-frames", action="store_true", help="Save RGB frames")
+    run_parser.add_argument("--save-dir", type=Path, default=None, help="Directory for outputs")
+    run_parser.add_argument("--json", action="store_true", help="Print run result as JSON")
+
+    replay_parser = subparsers.add_parser(
+        "replay", help="Replay a saved trace against a saved scene"
+    )
+    replay_parser.add_argument("--scene", type=Path, required=True, help="Path to scene spec")
+    replay_parser.add_argument("--trace", type=Path, required=True, help="Path to action trace")
+    replay_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
+    replay_parser.add_argument("--render", action="store_true", help="Save RGB frames")
+    replay_parser.add_argument("--save-dir", type=Path, default=None, help="Directory for outputs")
+    replay_parser.add_argument("--json", action="store_true", help="Print replay result as JSON")
+
+    record_parser = subparsers.add_parser(
+        "record", help="Record multiple policy episodes for a generated prompt"
+    )
+    record_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    record_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
+    record_parser.add_argument("--policy", default="scripted", help="Policy name to run")
+    record_parser.add_argument("--episodes", type=int, default=1, help="Number of episodes")
+    record_parser.add_argument("--obs-mode", default="symbolic", help="Observation mode")
+    record_parser.add_argument("--obs-radius", type=int, default=5, help="Local observation radius")
+    record_parser.add_argument("--reward-mode", default="sparse", help="Reward mode")
+    record_parser.add_argument("--max-steps", type=int, default=500, help="Maximum episode length")
+    record_parser.add_argument(
+        "--llm-provider",
+        default="mock",
+        help="LLM provider for llm policy",
+    )
+    record_parser.add_argument("--model", default="gpt-5.5", help="LLM model name")
+    record_parser.add_argument("--save-frames", action="store_true", help="Save RGB frames")
+    record_parser.add_argument(
+        "--save-dir", type=Path, required=True, help="Directory for recorded episodes"
+    )
 
     return parser
 
@@ -221,36 +273,111 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "run":
         scene = _build_scene(args.prompt, args.seed)
-        env = InfEnv(
+        try:
+            policy = _make_policy(args.policy, args, trace_path=args.trace)
+        except ValueError as exc:
+            parser.error(str(exc))
+        save_frames = args.render or args.save_frames
+        save_dir = args.save_dir
+        if save_frames and save_dir is None:
+            save_dir = Path("outputs/run_demo")
+        result = _run_policy_episode(
             scene,
+            policy,
             obs_mode=args.obs_mode,
             reward_mode=args.reward_mode,
-            max_steps=args.max_steps,
             obs_radius=args.obs_radius,
+            max_steps=args.max_steps,
+            save_frames=save_frames,
+            save_dir=save_dir,
         )
-        observation, info = env.reset(seed=args.seed)
-        terminated = False
-        truncated = False
-        reward = 0.0
-        rng = Random(args.seed)
+        if save_dir is not None:
+            (save_dir / "scene_spec.json").write_text(
+                scene.model_dump_json(indent=2) + "\n",
+                encoding="utf-8",
+            )
+        if args.json:
+            print(json.dumps(result, indent=2, default=str))
+        else:
+            _print_run_result(args.policy, result)
+            if save_dir is not None:
+                print(f"trace: {save_dir / 'trace.json'}")
+        return 0
 
-        if args.policy != "random":
-            parser.error(f"unsupported policy: {args.policy}")
+    if args.command == "replay":
+        scene = _load_scene_spec(args.scene)
+        save_frames = args.render
+        save_dir = args.save_dir
+        if save_frames and save_dir is None:
+            save_dir = args.trace.parent / "replay"
+        result = _run_policy_episode(
+            scene,
+            ReplayPolicy(args.trace),
+            obs_mode="symbolic",
+            reward_mode="sparse",
+            obs_radius=5,
+            max_steps=args.max_steps,
+            save_frames=save_frames,
+            save_dir=save_dir,
+        )
+        if args.json:
+            print(json.dumps(result, indent=2, default=str))
+        else:
+            _print_run_result("replay", result)
+        return 0
 
-        actions = list(Action)
-        while not terminated and not truncated:
-            action = rng.choice(actions)
-            observation, reward, terminated, truncated, info = env.step(action)
+    if args.command == "record":
+        save_dir = args.save_dir
+        save_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            policy = _make_policy(args.policy, args, trace_path=getattr(args, "trace", None))
+        except ValueError as exc:
+            parser.error(str(exc))
+        episode_summaries: list[dict[str, object]] = []
 
-        print(f"policy: {args.policy}")
-        print(f"terminated: {terminated}")
-        print(f"truncated: {truncated}")
-        print(f"reward: {reward}")
-        print(f"steps: {info['step_count']}")
-        print(f"success: {info['success']}")
-        print(f"events: {len(info['events'])}")
-        _ = observation
-        env.close()
+        for episode_index in range(args.episodes):
+            scene = _build_scene(args.prompt, args.seed + episode_index)
+            episode_dir = save_dir / f"episode_{episode_index:04d}"
+            episode_dir.mkdir(parents=True, exist_ok=True)
+            (episode_dir / "scene_spec.json").write_text(
+                scene.model_dump_json(indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+            result = _run_policy_episode(
+                scene,
+                policy,
+                obs_mode=args.obs_mode,
+                reward_mode=args.reward_mode,
+                obs_radius=args.obs_radius,
+                max_steps=args.max_steps,
+                save_frames=args.save_frames,
+                save_dir=episode_dir,
+            )
+
+            events = list(result["final_info"].get("events", []))
+            (episode_dir / "events.json").write_text(
+                json.dumps({"events": events}, indent=2, default=str) + "\n",
+                encoding="utf-8",
+            )
+
+            episode_summary = {
+                "episode": episode_index,
+                "prompt": args.prompt,
+                "seed": args.seed + episode_index,
+                "policy": args.policy,
+                "success": result["success"],
+                "steps": result["steps"],
+                "reward": result["trace"][-1]["reward"] if result["trace"] else 0.0,
+                "trace_path": str(episode_dir / "trace.json"),
+            }
+            (episode_dir / "summary.json").write_text(
+                json.dumps(episode_summary, indent=2, default=str) + "\n",
+                encoding="utf-8",
+            )
+            episode_summaries.append(episode_summary)
+
+        print(_record_summary(save_dir, episode_summaries))
         return 0
 
     parser.error(f"unsupported command: {args.command}")
@@ -280,3 +407,84 @@ def _maybe_write_scene_artifacts(
 def _play_summary(session: PlaySessionResult) -> str:
     status = "SUCCESS" if session.success else "DONE"
     return f"{status} after {session.steps} steps"
+
+
+def _load_scene_spec(scene_path: Path) -> SceneSpec:
+    return SceneSpec.model_validate_json(scene_path.read_text(encoding="utf-8"))
+
+
+def _make_policy(policy_name: str, args, trace_path: Path | None = None) -> Policy:
+    if policy_name == "random":
+        return RandomPolicy(seed=args.seed)
+    if policy_name == "scripted":
+        return ScriptedPolicy()
+    if policy_name == "keyboard":
+        return KeyboardPolicy()
+    if policy_name == "llm":
+        return LLMPolicy(provider=args.llm_provider, model=args.model)
+    if policy_name in {"vision_stub", "vision_policy_stub"}:
+        return VisionPolicyStub()
+    if policy_name == "replay":
+        if trace_path is None:
+            msg = "replay policy requires --trace"
+            raise ValueError(msg)
+        return ReplayPolicy(trace_path)
+    msg = f"unsupported policy: {policy_name}"
+    raise ValueError(msg)
+
+
+def _run_policy_episode(
+    scene: SceneSpec,
+    policy: Policy,
+    *,
+    obs_mode: str,
+    reward_mode: str,
+    obs_radius: int,
+    max_steps: int,
+    save_frames: bool = False,
+    save_dir: Path | None = None,
+) -> PolicyRunResult:
+    env = InfEnv(
+        scene,
+        obs_mode=obs_mode,
+        reward_mode=reward_mode,
+        max_steps=max_steps,
+        obs_radius=obs_radius,
+    )
+    try:
+        runner = PolicyRunner(
+            env,
+            policy,
+            max_steps=max_steps,
+            save_frames=save_frames,
+            save_dir=save_dir,
+        )
+        return runner.run()
+    finally:
+        env.close()
+
+
+def _print_run_result(policy_name: str, result: PolicyRunResult) -> None:
+    trace = result["trace"]
+    final_reward = trace[-1]["reward"] if trace else 0.0
+    final_info = result["final_info"]
+    print(f"policy: {policy_name}")
+    print(f"terminated: {final_info.get('terminated', False)}")
+    print(f"truncated: {final_info.get('truncated', False)}")
+    print(f"reward: {final_reward}")
+    print(f"steps: {result['steps']}")
+    print(f"success: {result['success']}")
+    print(f"events: {len(final_info.get('events', []))}")
+
+
+def _record_summary(save_dir: Path, episode_summaries: list[dict[str, object]]) -> str:
+    success_count = sum(1 for episode in episode_summaries if episode["success"])
+    total = len(episode_summaries)
+    return "\n".join(
+        [
+            "Record complete.",
+            f"Output dir: {save_dir}",
+            f"Episodes: {total}",
+            f"Successes: {success_count}",
+        ]
+    )

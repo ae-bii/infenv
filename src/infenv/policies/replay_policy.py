@@ -33,7 +33,10 @@ class ReplayPolicy(Policy):
 
     def _load_actions(self, trace_path: Path) -> list[GridAction]:
         payload = json.loads(trace_path.read_text(encoding="utf-8"))
-        raw_actions = payload.get("actions", []) if isinstance(payload, dict) else payload
+        if isinstance(payload, dict):
+            raw_actions = payload.get("actions", payload.get("trace", []))
+        else:
+            raw_actions = payload
 
         actions: list[GridAction] = []
         for item in raw_actions:

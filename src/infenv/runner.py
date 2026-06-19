@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 from typing import TypedDict
 
 import numpy as np
@@ -32,7 +33,7 @@ class PolicyRunResult(TypedDict):
     success: bool
     steps: int
     trace: list[TraceEntry]
-    final_info: dict[str, object]
+    final_info: dict[str, Any]
 
 
 class PolicyRunner:
