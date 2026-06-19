@@ -462,6 +462,9 @@ def _detect_goal(prompt: str) -> GoalRequest:
         target = f"{color}_door" if color else "door"
         return GoalRequest(type=GoalType.UNLOCK_DOOR, target=target, target_type="door")
 
+    if _mentions_goal_destination(normalized_goal):
+        return GoalRequest(type=GoalType.REACH_GOAL, target="goal", target_type="goal")
+
     if "reach goal" in normalized_goal or (
         "goal tile" in normalized_goal and "behind the door" in normalized_goal
     ):
@@ -472,6 +475,41 @@ def _detect_goal(prompt: str) -> GoalRequest:
         return GoalRequest(type=GoalType.GOTO_OBJECT, target=target_type, target_type=target_type)
 
     return GoalRequest(type=GoalType.GOTO_OBJECT, target="goal", target_type="goal")
+
+
+def _mentions_goal_destination(normalized_goal: str) -> bool:
+    if not any(
+        phrase in normalized_goal
+        for phrase in (
+            "goal tile",
+            "goal zone",
+            "goal room",
+            "goal area",
+            "end of the maze",
+            "end of maze",
+            "at the end",
+            "final room",
+            "last room",
+            "finish",
+        )
+    ):
+        return False
+
+    if any(
+        phrase in normalized_goal
+        for phrase in (
+            "move",
+            "moved",
+            "place",
+            "put",
+            "bring",
+            "pickup",
+            "pick up",
+        )
+    ):
+        return False
+
+    return True
 
 
 def _detect_difficulty(prompt: str, num_rooms: int, locked_doors: list[DoorRequest]) -> int:

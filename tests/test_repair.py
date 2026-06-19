@@ -70,6 +70,34 @@ def test_generate_with_repair_fixes_generic_goal_target(tmp_path: Path) -> None:
     assert (tmp_path / "repair_goal" / "attempt_01_report.json").exists()
 
 
+def test_generate_with_repair_recovers_from_generator_exception(tmp_path: Path) -> None:
+    prompt = (
+        "make a warehouse with a maze inside. there should be three doors and three keys "
+        "with 3 different colors respectively. goal tile is at the end of the maze"
+    )
+    base_scene = generate_scene(parse_prompt(prompt, seed=2))
+    calls: list[str | None] = []
+
+    def generator(prompt: str, repair_context: str | None = None):
+        del prompt
+        calls.append(repair_context)
+        if repair_context is None:
+            raise ValueError("goal target could not be resolved")
+        return base_scene
+
+    result = generate_with_repair(
+        prompt,
+        generator,
+        validate_scene,
+        max_attempts=3,
+        save_dir=tmp_path / "repair_exception",
+    )
+
+    assert result.model_dump() == base_scene.model_dump()
+    assert calls[0] is None
+    assert calls[1] is not None
+
+
 def test_generate_cli_accepts_repair_attempts(tmp_path: Path) -> None:
     save_dir = tmp_path / "generate"
 

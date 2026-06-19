@@ -39,6 +39,17 @@ def test_parse_prompt_handles_maze_goal_tile_prompt() -> None:
     assert request.goal.type == "reach_goal"
 
 
+def test_parse_prompt_handles_goal_tile_at_end_of_maze_prompt() -> None:
+    request = parse_prompt(
+        "make a warehouse with a maze inside. there should be three doors and three keys "
+        "with 3 different colors respectively. goal tile is at the end of the maze"
+    )
+
+    assert request.goal.type == "reach_goal"
+    assert request.goal.target == "goal"
+    assert any(obj.type == "goal" for obj in request.objects)
+
+
 def test_parse_prompt_defaults_ambiguous_pickup_prompt_sensibly() -> None:
     request = parse_prompt(
         "make a small apartment where the agent must pick up a cup from a table."

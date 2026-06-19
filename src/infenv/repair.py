@@ -37,7 +37,11 @@ def generate_with_repair(
 
     repair_context: str | None = None
     for attempt in range(1, max_attempts + 1):
-        spec = _coerce_scene_spec(_invoke_generator(generator, prompt, repair_context))
+        try:
+            spec = _coerce_scene_spec(_invoke_generator(generator, prompt, repair_context))
+        except Exception as exc:
+            repair_context = _build_generator_context(exc)
+            continue
         report = _validate_scene(validator, spec)
         if report.valid:
             return spec
@@ -133,6 +137,18 @@ def _build_repair_context(report: ValidationReport) -> str:
         ]
     )
     return "\n".join(messages)
+
+
+def _build_generator_context(exc: Exception) -> str:
+    return "\n".join(
+        [
+            "The previous SceneSpec generator failed before validation.",
+            f"Error: {exc}",
+            "Repair the JSON SceneSpec.",
+            "Do not change the user's requested task unless necessary.",
+            "Return only valid JSON.",
+        ]
+    )
 
 
 def _save_attempt(
