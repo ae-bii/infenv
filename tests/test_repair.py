@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from infenv.cli import main
+from infenv.generator import generate_scene
+from infenv.parser import parse_prompt
+from infenv.repair import generate_with_repair
+from infenv.validator import validate_scene
+
+
+PROMPT = (
+    "make a two-room warehouse with a red key, red locked door, and can on table. "
+    "Goal: pick up the can."
+)
+
+
+def test_generate_with_repair_retries_with_validator_feedback(tmp_path: Path) -> None:
+    base_scene = generate_scene(parse_prompt(PROMPT, seed=2))
+    invalid_scene = base_scene.model_copy(deep=True)
+    invalid_scene.objects = [
+        obj for obj in invalid_scene.objects if obj.id != invalid_scene.goal.target
+    ]
+
+    repair_contexts: list[str | None] = []
+
+    def generator(prompt: str, repair_context: str | None = None):
+        repair_contexts.append(repair_context)
+        if repair_context is None:
+            return invalid_scene
+        return base_scene
+
+    result = generate_with_repair(
+        PROMPT,
+        generator,
+        validate_scene,
+        max_attempts=3,
+        save_dir=tmp_path / "repair",
+    )
+
+    assert result.model_dump() == base_scene.model_dump()
+    assert repair_contexts[0] is None
+    assert repair_contexts[1] is not None
+    assert "Validator errors:" in repair_contexts[1]
+    assert (tmp_path / "repair" / "attempt_01_spec.json").exists()
+    assert (tmp_path / "repair" / "attempt_01_report.json").exists()
+
+
+def test_generate_cli_accepts_repair_attempts(tmp_path: Path) -> None:
+    save_dir = tmp_path / "generate"
+
+    exit_code = main(
+        [
+            "generate",
+            "--prompt",
+            PROMPT,
+            "--seed",
+            "2",
+            "--repair-attempts",
+            "2",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    assert exit_code == 0
+    assert (save_dir / "spec.json").exists()
+    assert (save_dir / "preview.png").exists()

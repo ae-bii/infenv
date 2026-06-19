@@ -1,0 +1,250 @@
+"""Generation repair loop for invalid scene specs."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Protocol
+
+from infenv.schema import EntityType, ObjectSpec, SceneSpec
+from infenv.validator import ValidationCheck
+from infenv.validator import ValidationReport
+
+
+class SceneGenerator(Protocol):
+    """Callable interface for scene generators."""
+
+    def __call__(self, prompt: str, repair_context: str | None = None) -> SceneSpec: ...
+
+
+class SceneValidator(Protocol):
+    """Callable interface for scene validators."""
+
+    def __call__(self, spec: SceneSpec) -> ValidationReport: ...
+
+
+def generate_with_repair(
+    prompt: str,
+    generator: SceneGenerator | Any,
+    validator: SceneValidator | Any,
+    max_attempts: int = 3,
+    save_dir: str | Path | None = None,
+) -> SceneSpec:
+    """Generate a scene spec and retry with validator feedback until valid."""
+    output_dir = Path(save_dir) if save_dir is not None else None
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    repair_context: str | None = None
+    for attempt in range(1, max_attempts + 1):
+        spec = _coerce_scene_spec(_invoke_generator(generator, prompt, repair_context))
+        report = _validate_scene(validator, spec)
+        if report.valid:
+            return spec
+
+        _save_attempt(output_dir, attempt, spec, report)
+        repair_context = _build_repair_context(report)
+
+        repaired_spec = _repair_scene_spec(spec, report)
+        if repaired_spec.model_dump() != spec.model_dump():
+            repaired_report = _validate_scene(validator, repaired_spec)
+            if repaired_report.valid:
+                return repaired_spec
+            _save_attempt(output_dir, attempt, repaired_spec, repaired_report, suffix="repaired")
+            repair_context = _build_repair_context(repaired_report)
+
+    messages = [
+        "scene generation failed after repair attempts",
+        repair_context or "no validator feedback was collected",
+    ]
+    raise ValueError(" | ".join(messages))
+
+
+def _invoke_generator(
+    generator: SceneGenerator | Any,
+    prompt: str,
+    repair_context: str | None,
+) -> SceneSpec:
+    if repair_context is None:
+        return generator(prompt)
+    try:
+        return generator(prompt, repair_context=repair_context)
+    except TypeError:
+        try:
+            return generator(prompt, repair_context)
+        except TypeError:
+            return generator(prompt)
+
+
+def _validate_scene(validator: SceneValidator | Any, spec: SceneSpec) -> ValidationReport:
+    try:
+        report = validator(spec)
+    except Exception as exc:
+        return ValidationReport(
+            valid=False,
+            checks=[
+                ValidationCheck(
+                    name="Validator",
+                    passed=False,
+                    messages=[str(exc)],
+                )
+            ],
+        )
+
+    if isinstance(report, ValidationReport):
+        return report
+
+    if hasattr(report, "model_dump"):
+        return ValidationReport.model_validate(report.model_dump())
+
+    if isinstance(report, dict):
+        return ValidationReport.model_validate(report)
+
+    msg = f"unsupported validation report type: {type(report)!r}"
+    raise TypeError(msg)
+
+
+def _coerce_scene_spec(candidate: SceneSpec | dict[str, object] | Any) -> SceneSpec:
+    if isinstance(candidate, SceneSpec):
+        return candidate
+    if isinstance(candidate, dict):
+        return SceneSpec.model_validate(candidate)
+    if hasattr(candidate, "model_dump"):
+        return SceneSpec.model_validate(candidate.model_dump())
+    msg = f"unsupported generated scene type: {type(candidate)!r}"
+    raise TypeError(msg)
+
+
+def _build_repair_context(report: ValidationReport) -> str:
+    messages = [
+        "The following SceneSpec is invalid.",
+        "Validator errors:",
+    ]
+    for check in report.checks:
+        if check.passed:
+            continue
+        for message in check.messages:
+            messages.append(f"- {message}")
+    messages.extend(
+        [
+            "Repair the JSON SceneSpec.",
+            "Do not change the user's requested task unless necessary.",
+            "Return only valid JSON.",
+        ]
+    )
+    return "\n".join(messages)
+
+
+def _save_attempt(
+    output_dir: Path | None,
+    attempt: int,
+    spec: SceneSpec,
+    report: ValidationReport,
+    *,
+    suffix: str = "",
+) -> None:
+    if output_dir is None:
+        return
+
+    stem = f"attempt_{attempt:02d}"
+    if suffix:
+        stem = f"{stem}_{suffix}"
+
+    (output_dir / f"{stem}_spec.json").write_text(
+        spec.model_dump_json(indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (output_dir / f"{stem}_report.json").write_text(
+        report.model_dump_json(indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _repair_scene_spec(spec: SceneSpec, report: ValidationReport) -> SceneSpec:
+    repaired = spec.model_copy(deep=True)
+
+    for check in report.checks:
+        for message in check.messages:
+            if match := re.search(r"missing key for locked door (\S+)", message):
+                _rehome_matching_key(repaired, match.group(1))
+            elif match := re.search(r"key (\S+) is not reachable before door (\S+)", message):
+                _move_object_to_free_position(repaired, match.group(1))
+            elif match := re.search(
+                r"door (\S+) is not reachable after collecting key (\S+)", message
+            ):
+                _rehome_matching_key(repaired, match.group(2))
+            elif match := re.search(
+                r"(pickup target|goal tile|place_object item|place_object target|object) (\S+)",
+                message,
+            ):
+                object_id = match.group(2)
+                _move_object_to_free_position(repaired, object_id)
+            elif "goal position is out of bounds" in message and repaired.goal.position is not None:
+                repaired.goal.position = _first_free_position(repaired)
+
+    return repaired
+
+
+def _rehome_matching_key(spec: SceneSpec, door_id: str) -> None:
+    door = next((candidate for candidate in spec.doors if candidate.id == door_id), None)
+    if door is None or door.color is None:
+        return
+
+    key = next(
+        (
+            candidate
+            for candidate in spec.objects
+            if candidate.type == EntityType.KEY and str(candidate.color) == str(door.color)
+        ),
+        None,
+    )
+    if key is None:
+        key = ObjectSpec(
+            id=f"key_{door.color}_repair",
+            type=EntityType.KEY,
+            position=spec.agent.position,
+            color=door.color,
+            pickup=True,
+        )
+        spec.objects.append(key)
+        return
+
+    key.position = _first_free_position(spec)
+    key.pickup = True
+
+
+def _move_object_to_free_position(spec: SceneSpec, object_id: str) -> None:
+    obj = next((candidate for candidate in spec.objects if candidate.id == object_id), None)
+    if obj is None:
+        return
+
+    obj.position = _first_free_position(spec)
+    if obj.type == EntityType.KEY:
+        obj.pickup = True
+
+
+def _first_free_position(spec: SceneSpec) -> tuple[int, int]:
+    occupied = {
+        obj.position
+        for obj in spec.objects
+        if obj.type in {EntityType.WALL, EntityType.TABLE, EntityType.BOX}
+    }
+    occupied.update(door.position for door in spec.doors)
+    occupied.add(spec.agent.position)
+
+    for room in spec.rooms:
+        x, y, width, height = room.rect
+        for py in range(y + 1, y + height - 1):
+            for px in range(x + 1, x + width - 1):
+                position = (px, py)
+                if position not in occupied:
+                    return position
+
+    for y in range(spec.height):
+        for x in range(spec.width):
+            position = (x, y)
+            if position not in occupied:
+                return position
+
+    return spec.agent.position

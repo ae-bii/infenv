@@ -10,6 +10,8 @@ from infenv.agent import solve_scene
 from infenv.batch import render_summary_table, run_batch
 from infenv.env import InfEnv
 from infenv.generator import generate_scene, write_scene_artifacts
+from infenv.generators import DeterministicSceneGenerator
+from infenv.generators import LLMSceneGenerator
 from infenv.parser import parse_prompt
 from infenv.policies import KeyboardPolicy
 from infenv.policies import LLMPolicy
@@ -18,6 +20,7 @@ from infenv.policies import RandomPolicy
 from infenv.policies import ReplayPolicy
 from infenv.policies import ScriptedPolicy
 from infenv.policies import VisionPolicyStub
+from infenv.repair import generate_with_repair
 from infenv.runner import PolicyRunner
 from infenv.runner import PolicyRunResult
 from infenv.renderer import PlaySessionResult, play_scene
@@ -54,6 +57,24 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Directory for generated artifacts",
+    )
+    generate_parser.add_argument(
+        "--generator",
+        choices=["deterministic", "llm"],
+        default="deterministic",
+        help="Scene generator backend",
+    )
+    generate_parser.add_argument(
+        "--llm-provider",
+        default="mock",
+        help="LLM provider for llm generator",
+    )
+    generate_parser.add_argument("--model", default="gpt-5.5", help="LLM model name")
+    generate_parser.add_argument(
+        "--repair-attempts",
+        type=int,
+        default=1,
+        help="Retry invalid scene specs this many times",
     )
 
     validate_parser = subparsers.add_parser("validate", help="Validate a generated scene spec")
@@ -172,7 +193,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "generate":
-        scene = _build_scene(args.prompt, args.seed)
+        repair_dir = None
+        if args.save_dir is not None:
+            repair_dir = args.save_dir / "repairs"
+        try:
+            scene = generate_with_repair(
+                args.prompt,
+                _make_scene_generator(args),
+                validate_scene,
+                max_attempts=args.repair_attempts,
+                save_dir=repair_dir,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
         spec_path, preview_path = _maybe_write_scene_artifacts(
             scene,
             command="generate",
@@ -387,6 +420,12 @@ def main(argv: list[str] | None = None) -> int:
 def _build_scene(prompt: str, seed: int) -> SceneSpec:
     request = parse_prompt(prompt, seed=seed)
     return generate_scene(request)
+
+
+def _make_scene_generator(args):
+    if args.generator == "llm":
+        return LLMSceneGenerator(provider=args.llm_provider, model=args.model, seed=args.seed)
+    return DeterministicSceneGenerator(seed=args.seed)
 
 
 def _maybe_write_scene_artifacts(
