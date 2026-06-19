@@ -128,12 +128,10 @@ class PolicyRunner:
             return
 
         frame = np.asarray(self.env.render("rgb_array"))
-        pygame.init()
-        try:
-            surface = pygame.surfarray.make_surface(np.transpose(frame, (1, 0, 2)))
-            pygame.image.save(surface, self.frames_dir / f"{step_idx:04d}.png")
-        finally:
-            pygame.quit()
+        if not pygame.get_init():
+            pygame.init()
+        surface = pygame.surfarray.make_surface(np.transpose(frame, (1, 0, 2)))
+        pygame.image.save(surface, self.frames_dir / f"{step_idx:04d}.png")
 
 
 def serialize_action(action) -> str:

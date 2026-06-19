@@ -59,8 +59,8 @@ class HumanViewer:
         window_size = (self.world.spec.width * TILE, self.world.spec.height * TILE + HUD_HEIGHT)
         self._screen = pygame.display.set_mode(window_size)
         pygame.display.set_caption("infenv")
-        self._font = pygame.font.SysFont(None, 22)
-        self._small_font = pygame.font.SysFont(None, 18)
+        self._font = pygame.font.Font(None, 22)
+        self._small_font = pygame.font.Font(None, 18)
 
     def set_world(self, world: World) -> None:
         """Update the world reference being displayed."""
@@ -135,17 +135,16 @@ def play_scene(
 
 def render_frame(world: World, prompt: str) -> np.ndarray:
     """Render the current world state to an RGB array."""
-    pygame.init()
-    pygame.font.init()
-    try:
-        surface = pygame.Surface((world.spec.width * TILE, world.spec.height * TILE + HUD_HEIGHT))
-        font = pygame.font.SysFont(None, 22)
-        small_font = pygame.font.SysFont(None, 18)
-        _draw_world(surface, world, prompt, font, small_font)
-        return np.transpose(pygame.surfarray.array3d(surface), (1, 0, 2))
-    finally:
-        pygame.font.quit()
-        pygame.quit()
+    if not pygame.get_init():
+        pygame.init()
+    if not pygame.font.get_init():
+        pygame.font.init()
+
+    surface = pygame.Surface((world.spec.width * TILE, world.spec.height * TILE + HUD_HEIGHT))
+    font = pygame.font.Font(None, 22)
+    small_font = pygame.font.Font(None, 18)
+    _draw_world(surface, world, prompt, font, small_font)
+    return np.transpose(pygame.surfarray.array3d(surface), (1, 0, 2))
 
 
 def _draw_world(
