@@ -255,3 +255,32 @@ def test_generate_cli_infers_template_from_prompt(tmp_path: Path, capsys) -> Non
     assert payload["goal_expr"]["kind"] == "sequence"
     assert lines[-2] == f"spec: {save_dir / 'spec.json'}"
     assert lines[-1] == f"preview: {save_dir / 'preview.png'}"
+
+
+def test_generate_cli_template_overrides_prompt_inference(tmp_path: Path, capsys) -> None:
+    save_dir = tmp_path / "overridden_template_generate"
+
+    exit_code = main(
+        [
+            "generate",
+            "--template",
+            "door_key",
+            "--prompt",
+            "put the red ball next to the blue box.",
+            "--seed",
+            "2",
+            "--json",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    payload = json.loads("\n".join(lines[:-2]))
+
+    assert exit_code == 0
+    assert payload["goal_expr"]["kind"] == "sequence"
+    assert payload["goal_expr"]["children"][0]["predicate"] == "unlocked"
+    assert payload["goal_expr"]["children"][1]["predicate"] == "reached"
