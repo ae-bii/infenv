@@ -432,6 +432,49 @@ Metrics include generation success rate, validation success rate, solve success 
 
 ---
 
+## MiniGrid-style generation
+
+InfEnv does not clone MiniGrid, but it adopts the same design idea: small gridworld primitives plus many configurable task templates.
+
+List the registered templates:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv list-templates
+```
+
+Generate a named template directly:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv generate \
+  --template door_key \
+  --difficulty 3 \
+  --seed 0 \
+  --render \
+  --save-dir outputs/doorkey
+```
+
+Generate from a prompt and keep the template system in the loop:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv generate \
+  --prompt "put the red ball next to the blue box" \
+  --seed 0 \
+  --render \
+  --save-dir outputs/putnear
+```
+
+Batch-evaluate the MiniGrid-style prompt set with a scripted policy:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv batch \
+  --prompts prompts/minigrid_style_prompts.yaml \
+  --seeds 0 1 2 \
+  --policy scripted \
+  --save-dir outputs/minigrid_batch
+```
+
+---
+
 ## Record a small dataset
 
 ```bash
@@ -460,6 +503,7 @@ episode_0000/
 The deterministic parser/generator supports a constrained set of mechanics:
 
 - world families: rooms, maze, warehouse;
+- template families: empty, door_key, unlock, unlock_pickup, blocked_unlock_pickup, key_corridor, locked_room, four_rooms, multi_room, goto_object, goto_door, fetch, put_near, red_blue_door, lava_gap, crossing, dynamic_obstacles, memory, playground;
 - themes: warehouse, apartment, lab, office;
 - room counts and basic difficulty hints;
 - colored keys and locked doors;
