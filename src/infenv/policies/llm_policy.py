@@ -9,6 +9,7 @@ from typing import Any
 from infenv.actions import GridAction
 from infenv.actions import GridActionName
 from infenv.policies.base import Policy
+from pydantic import BaseModel
 
 VALID_ACTIONS: tuple[GridActionName, ...] = (
     "UP",
@@ -86,11 +87,13 @@ class LLMPolicy(Policy):
             return "Unknown goal."
         if isinstance(goal, str):
             return goal
-        return json.dumps(goal, indent=2)
+        if isinstance(goal, BaseModel):
+            goal = goal.model_dump()
+        return json.dumps(goal, indent=2, default=str)
 
     def _observation_text(self, obs) -> str:
         if isinstance(obs, dict):
-            return json.dumps(obs, indent=2)
+            return json.dumps(obs, indent=2, default=str)
         return str(obs)
 
     def _query_llm(self, prompt: str) -> str:

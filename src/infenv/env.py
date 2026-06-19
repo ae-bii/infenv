@@ -79,6 +79,11 @@ class InfEnv:
         """Close the environment."""
         return None
 
+    @property
+    def goal(self) -> dict[str, object]:
+        """Return the current goal as a serializable payload."""
+        return self.scene_spec.goal.model_dump()
+
     def _observation(self):
         return make_observation(
             self.world,
