@@ -11,3 +11,7 @@ wheels/
 
 # Local tooling caches
 .uv-cache/
+
+# Local environment files
+.env
+.env.local

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
+from types import ModuleType
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -58,6 +61,33 @@ def test_llm_spec_scene_generator_mock_falls_back_to_deterministic_scene() -> No
 def test_llm_spec_scene_generator_rejects_unknown_provider() -> None:
     with pytest.raises(ValueError, match="unsupported LLM provider"):
         LLMSpecSceneGenerator(provider="bogus")
+
+
+def test_llm_spec_scene_generator_passes_openai_base_url(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
+
+    expected = generate_scene(parse_prompt_deterministic(PROMPT, seed=2))
+    captured: dict[str, str] = {}
+
+    class FakeResponses:
+        def create(self, **kwargs):  # noqa: ANN003
+            return SimpleNamespace(output_text=expected.model_dump_json())
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.responses = FakeResponses()
+
+    fake_module = ModuleType("openai")
+    setattr(fake_module, "OpenAI", FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    generator = LLMSpecSceneGenerator(provider="openai", seed=2)
+    scene = generator(PROMPT)
+
+    assert scene.model_dump() == expected.model_dump()
+    assert captured["base_url"] == "https://example.com/v1"
 
 
 def test_generate_cli_supports_llm_generator_mock(tmp_path: Path, capsys) -> None:

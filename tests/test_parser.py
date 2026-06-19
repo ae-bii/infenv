@@ -164,3 +164,77 @@ def test_parse_prompt_uses_llm_adapter_when_enabled(monkeypatch) -> None:
     assert request.family == "maze"
     assert request.goal.type == "reach_goal"
     assert request.seed == 11
+
+
+def test_parse_prompt_uses_configured_openai_base_url(monkeypatch) -> None:
+    monkeypatch.setenv("INFENV_USE_LLM", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
+
+    response_payload = {
+        "output_text": json.dumps(
+            {
+                "family": "maze",
+                "width": 20,
+                "height": 20,
+                "num_rooms": 1,
+                "locked_doors": [
+                    {
+                        "color": "blue",
+                        "locked": True,
+                        "location_hint": "behind_door",
+                    }
+                ],
+                "objects": [
+                    {
+                        "type": "key",
+                        "color": "blue",
+                        "location_hint": "any",
+                        "on": None,
+                        "pickup": True,
+                    },
+                    {
+                        "type": "goal",
+                        "color": None,
+                        "location_hint": "behind_door",
+                        "on": None,
+                        "pickup": False,
+                    },
+                ],
+                "goal": {
+                    "type": "reach_goal",
+                    "target": "goal",
+                    "target_type": "goal",
+                    "required_item_type": None,
+                },
+                "theme": "maze",
+                "difficulty": 3,
+                "seed": 123,
+            }
+        )
+    }
+
+    class FakeResponse:
+        def __enter__(self) -> FakeResponse:
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> bool:
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(response_payload).encode("utf-8")
+
+    def fake_urlopen(request, timeout=30):  # noqa: ANN001
+        assert request.full_url == "https://example.com/v1/responses"
+        return FakeResponse()
+
+    monkeypatch.setattr(parser.urllib_request, "urlopen", fake_urlopen)
+
+    request = parse_prompt(
+        "generate a maze with a blue key, a locked blue door, and a goal tile behind the door.",
+        seed=11,
+    )
+
+    assert request.family == "maze"
+    assert request.goal.type == "reach_goal"
+    assert request.seed == 11

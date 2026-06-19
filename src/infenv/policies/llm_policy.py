@@ -8,6 +8,7 @@ from typing import Any
 
 from infenv.actions import GridAction
 from infenv.actions import GridActionName
+from infenv.openai_config import get_openai_base_url
 from infenv.policies.base import Policy
 from pydantic import BaseModel
 
@@ -112,7 +113,11 @@ class LLMPolicy(Policy):
             msg = "openai provider requires the openai package"
             raise RuntimeError(msg) from exc
 
-        client = openai_module.OpenAI()
+        base_url = get_openai_base_url()
+        if base_url is None:
+            client = openai_module.OpenAI()
+        else:
+            client = openai_module.OpenAI(base_url=base_url)
         response = client.responses.create(
             model=self.model,
             input=[

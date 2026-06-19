@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sys
+from types import ModuleType
+from types import SimpleNamespace
+
 import pytest
 
 from infenv.actions import GridAction
@@ -21,3 +25,29 @@ def test_llm_policy_mock_mode_returns_the_mock_action() -> None:
 def test_llm_policy_rejects_unknown_provider() -> None:
     with pytest.raises(ValueError, match="unsupported LLM provider"):
         LLMPolicy(provider="bogus")
+
+
+def test_llm_policy_passes_openai_base_url(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com/v1")
+
+    captured: dict[str, str] = {}
+
+    class FakeResponses:
+        def create(self, **kwargs):  # noqa: ANN003
+            return SimpleNamespace(output_text="WAIT")
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.responses = FakeResponses()
+
+    fake_module = ModuleType("openai")
+    setattr(fake_module, "OpenAI", FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    policy = LLMPolicy(provider="openai")
+    policy.reset({"goal": {"type": "pickup", "target": "can_1"}})
+
+    assert policy.act({"agent": {"position": [1, 1]}}) == GridAction("WAIT")
+    assert captured["base_url"] == "https://example.com/v1"

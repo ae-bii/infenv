@@ -41,6 +41,17 @@ Requires Python 3.11+.
 uv sync
 ```
 
+The repo includes a local `.env` template in the project root. Load it before
+running commands with:
+
+```bash
+set -a; source .env; set +a
+```
+
+The template covers `INFENV_USE_LLM`, `INFENV_LLM_MODEL`, and commented examples
+for `OPENAI_API_KEY`, `OPENAI_BASE_URL` for OpenAI-compatible API roots,
+`SDL_VIDEODRIVER`, and `UV_CACHE_DIR`.
+
 In sandboxed coding-agent environments, this form avoids cache permission issues:
 
 ```bash

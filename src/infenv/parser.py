@@ -11,6 +11,7 @@ from urllib import error, request as urllib_request
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from infenv.openai_config import get_openai_responses_url
 from infenv.schema import Color, GoalType
 
 
@@ -40,7 +41,6 @@ Valid families: rooms, maze, warehouse.
 Valid colors: red, blue, green, yellow.
 Valid goals: pickup, reach_goal, unlock_door, goto_object, place_object.
 Return only JSON."""
-LLM_PARSE_URL = "https://api.openai.com/v1/responses"
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 SCENE_REQUEST_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -301,7 +301,7 @@ def _should_use_llm_parser() -> bool:
 def _openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, Any]:
     body = json.dumps(payload).encode("utf-8")
     http_request = urllib_request.Request(
-        LLM_PARSE_URL,
+        get_openai_responses_url(),
         data=body,
         headers={
             "Authorization": f"Bearer {api_key}",
