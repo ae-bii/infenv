@@ -61,3 +61,9 @@ class NamedTemplate(TemplateBase):
 
     def __init__(self) -> None:
         super().__init__(name=self.template_name, description=self.template_description)
+
+    def generate(self, request: Any, rng: Random) -> SceneSpec:
+        from infenv.templates.engine import generate_template_scene
+
+        del rng
+        return generate_template_scene(request, template_name=self.template_name)

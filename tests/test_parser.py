@@ -133,6 +133,16 @@ def test_parse_task_request_maps_legacy_prompt_to_goal_expr() -> None:
     assert request.goal_expr.args["object"] == "can"
 
 
+def test_parse_task_request_infers_put_near_template() -> None:
+    request = parse_task_request(
+        "put the red ball next to the blue box.",
+        seed=4,
+    )
+
+    assert request.template == "put_near"
+    assert {"ball", "box"}.issubset(set(request.object_types))
+
+
 def test_scene_request_to_task_request_round_trips_via_mission_prompt() -> None:
     prompt = (
         "make a warehouse with a red locked door, a red key in the first room, "

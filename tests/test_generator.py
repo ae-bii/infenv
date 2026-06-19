@@ -6,6 +6,7 @@ from pathlib import Path
 from infenv.cli import main
 from infenv.generator import generate_scene
 from infenv.parser import parse_prompt
+from infenv.registry import list_templates
 from infenv.schema import EntityType, GoalType
 
 
@@ -189,3 +190,68 @@ def test_generate_cli_supports_json_render_and_save_dir(tmp_path: Path, capsys) 
     assert lines[-1] == f"preview: {save_dir / 'preview.png'}"
     assert (save_dir / "spec.json").exists()
     assert (save_dir / "preview.png").exists()
+
+
+def test_list_templates_cli_prints_registered_names(capsys) -> None:
+    exit_code = main(["list-templates"])
+
+    output = capsys.readouterr().out.splitlines()
+
+    assert exit_code == 0
+    assert output == list(list_templates())
+
+
+def test_generate_cli_supports_explicit_template_mode(tmp_path: Path, capsys) -> None:
+    save_dir = tmp_path / "template_generate"
+
+    exit_code = main(
+        [
+            "generate",
+            "--template",
+            "door_key",
+            "--seed",
+            "2",
+            "--json",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    payload = json.loads("\n".join(lines[:-2]))
+
+    assert exit_code == 0
+    assert payload["goal_expr"]["kind"] == "sequence"
+    assert lines[-2] == f"spec: {save_dir / 'spec.json'}"
+    assert lines[-1] == f"preview: {save_dir / 'preview.png'}"
+    assert (save_dir / "spec.json").exists()
+    assert (save_dir / "preview.png").exists()
+
+
+def test_generate_cli_infers_template_from_prompt(tmp_path: Path, capsys) -> None:
+    save_dir = tmp_path / "inferred_template_generate"
+
+    exit_code = main(
+        [
+            "generate",
+            "--prompt",
+            "door key task with a red locked door, a red key, and a goal behind the door.",
+            "--seed",
+            "2",
+            "--json",
+            "--render",
+            "--save-dir",
+            str(save_dir),
+        ]
+    )
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    payload = json.loads("\n".join(lines[:-2]))
+
+    assert exit_code == 0
+    assert payload["goal_expr"]["kind"] == "sequence"
+    assert lines[-2] == f"spec: {save_dir / 'spec.json'}"
+    assert lines[-1] == f"preview: {save_dir / 'preview.png'}"

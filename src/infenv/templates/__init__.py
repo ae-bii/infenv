@@ -21,6 +21,9 @@ from infenv.templates.multi_room import MultiRoomTemplate
 from infenv.templates.playground import PlaygroundTemplate
 from infenv.templates.put_near import PutNearTemplate
 from infenv.templates.red_blue_door import RedBlueDoorTemplate
+from infenv.templates.engine import SUPPORTED_TEMPLATE_NAMES
+from infenv.templates.engine import WAVE1_TEMPLATE_NAMES
+from infenv.templates.engine import generate_template_scene
 from infenv.templates.unlock import UnlockTemplate
 from infenv.templates.unlock_pickup import UnlockPickupTemplate
 
@@ -44,8 +47,11 @@ __all__ = [
     "PlaygroundTemplate",
     "PutNearTemplate",
     "RedBlueDoorTemplate",
+    "SUPPORTED_TEMPLATE_NAMES",
     "TemplateBase",
     "TemplateParams",
+    "WAVE1_TEMPLATE_NAMES",
+    "generate_template_scene",
     "UnlockPickupTemplate",
     "UnlockTemplate",
 ]

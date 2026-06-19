@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from random import Random
 
 from infenv.agent import solve_scene
 from infenv.batch import render_summary_table, run_batch
@@ -13,7 +14,11 @@ from infenv.generator import generate_scene, write_scene_artifacts
 from infenv.generators import DeterministicSceneGenerator
 from infenv.generators import LLMSceneGenerator
 from infenv.generators import LLMSpecSceneGenerator
+from infenv.parser import TaskRequest
 from infenv.parser import parse_prompt
+from infenv.parser import parse_task_request
+from infenv.registry import get_template
+from infenv.registry import list_templates
 from infenv.policies import KeyboardPolicy
 from infenv.policies import LLMPolicy
 from infenv.policies import Policy
@@ -27,6 +32,7 @@ from infenv.runner import PolicyRunResult
 from infenv.renderer import PlaySessionResult, play_scene
 from infenv.schema import SceneSpec
 from infenv.validator import validate_scene
+from infenv.templates.engine import SUPPORTED_TEMPLATE_NAMES
 from infenv.world import Action, World
 
 
@@ -42,9 +48,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Print the parsed request as JSON"
     )
 
+    subparsers.add_parser("list-templates", help="List registered template names")
+
     generate_parser = subparsers.add_parser("generate", help="Generate a scene spec from a prompt")
-    generate_parser.add_argument("--prompt", required=True, help="Input prompt to parse")
+    generate_parser.add_argument("--prompt", help="Input prompt to parse")
+    generate_parser.add_argument(
+        "--template",
+        default=None,
+        help="Template name to generate directly",
+    )
     generate_parser.add_argument("--seed", type=int, default=0, help="Seed for generation")
+    generate_parser.add_argument("--difficulty", type=int, default=None, help="Template difficulty")
+    generate_parser.add_argument("--width", type=int, default=None, help="Template width")
+    generate_parser.add_argument("--height", type=int, default=None, help="Template height")
     generate_parser.add_argument(
         "--json", action="store_true", help="Print the generated spec as JSON"
     )
@@ -62,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     generate_parser.add_argument(
         "--generator",
         choices=["deterministic", "llm", "llm-spec"],
-        default="deterministic",
+        default=None,
         help="Scene generator backend",
     )
     generate_parser.add_argument(
@@ -230,18 +246,17 @@ def main(argv: list[str] | None = None) -> int:
         print(request.model_dump_json(indent=2))
         return 0
 
+    if args.command == "list-templates":
+        for template_name in list_templates():
+            print(template_name)
+        return 0
+
     if args.command == "generate":
         repair_dir = None
         if args.save_dir is not None:
             repair_dir = args.save_dir / "repairs"
         try:
-            scene = generate_with_repair(
-                args.prompt,
-                _make_scene_generator(args),
-                validate_scene,
-                max_attempts=args.repair_attempts,
-                save_dir=repair_dir,
-            )
+            scene = _build_generate_scene(args, repair_dir=repair_dir)
         except ValueError as exc:
             parser.error(str(exc))
         spec_path, preview_path = _maybe_write_scene_artifacts(
@@ -474,6 +489,114 @@ def main(argv: list[str] | None = None) -> int:
 def _build_scene(prompt: str, seed: int) -> SceneSpec:
     request = parse_prompt(prompt, seed=seed)
     return generate_scene(request)
+
+
+def _build_generate_scene(args, *, repair_dir: Path | None) -> SceneSpec:
+    if args.template is not None:
+        return _generate_from_template_args(args)
+
+    if args.generator is not None:
+        if args.prompt is None:
+            raise ValueError("generate with --generator requires --prompt")
+        return generate_with_repair(
+            args.prompt,
+            _make_scene_generator(args),
+            validate_scene,
+            max_attempts=args.repair_attempts,
+            save_dir=repair_dir,
+        )
+
+    if args.prompt is None:
+        parser = build_parser()
+        parser.error("generate requires --prompt or --template")
+
+    task_request = parse_task_request(args.prompt, seed=args.seed)
+    task_request = _apply_task_request_overrides(task_request, args)
+    if task_request.template in SUPPORTED_TEMPLATE_NAMES:
+        return _generate_template_scene(task_request, template_name=task_request.template)
+    return generate_with_repair(
+        args.prompt,
+        DeterministicSceneGenerator(seed=args.seed),
+        validate_scene,
+        max_attempts=args.repair_attempts,
+        save_dir=repair_dir,
+    )
+
+
+def _generate_from_template_args(args) -> SceneSpec:
+    template_name = args.template.strip().lower()
+    if template_name not in SUPPORTED_TEMPLATE_NAMES:
+        msg = f"template {template_name!r} is not implemented yet"
+        raise ValueError(msg)
+
+    task_request = _build_template_task_request(args, template_name)
+    return _generate_template_scene(task_request, template_name=template_name)
+
+
+def _build_template_task_request(args, template_name: str) -> TaskRequest:
+    if args.prompt is not None:
+        task_request = parse_task_request(args.prompt, seed=args.seed)
+    else:
+        task_request = TaskRequest(
+            template=template_name,
+            width=args.width if args.width is not None else 8,
+            height=args.height if args.height is not None else 8,
+            difficulty=args.difficulty if args.difficulty is not None else 1,
+            seed=args.seed,
+            mission=_default_template_mission(template_name),
+            colors=[],
+            object_types=[],
+            num_rooms=None,
+            num_objects=None,
+            num_distractors=0,
+            num_obstacles=0,
+            requires_key=False,
+            has_locked_door=False,
+            has_lava=False,
+            has_dynamic_obstacles=False,
+            partial_observability=False,
+            memory=False,
+            goal_expr=None,
+        )
+
+    return _apply_task_request_overrides(task_request, args, template_name=template_name)
+
+
+def _apply_task_request_overrides(
+    task_request: TaskRequest,
+    args,
+    *,
+    template_name: str | None = None,
+) -> TaskRequest:
+    update: dict[str, object] = {}
+    if template_name is not None:
+        update["template"] = template_name
+    if args.difficulty is not None:
+        update["difficulty"] = args.difficulty
+    if args.width is not None:
+        update["width"] = args.width
+    if args.height is not None:
+        update["height"] = args.height
+    if update:
+        task_request = task_request.model_copy(update=update)
+    return task_request
+
+
+def _generate_template_scene(
+    task_request: TaskRequest, *, template_name: str | None = None
+) -> SceneSpec:
+    template = template_name or task_request.template
+    registered_template = get_template(template)
+    if registered_template is None:
+        raise ValueError(f"template {template!r} is not registered")
+    return registered_template.generate(task_request, Random(task_request.seed))
+
+
+def _default_template_mission(template_name: str) -> str:
+    template = get_template(template_name)
+    if template is not None and template.description:
+        return template.description
+    return f"{template_name} task"
 
 
 def _make_scene_generator(args):

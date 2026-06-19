@@ -9,13 +9,13 @@ from typing import TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from infenv.registry import DEFAULT_COLORS
-from infenv.registry import GOAL_DEFS
-from infenv.registry import OBJECT_DEFS
-from infenv.registry import get_goal_def
-from infenv.registry import get_object_def
-from infenv.registry import normalize_color
-from infenv.registry import is_known_object_type
+from infenv.registry.colors import DEFAULT_COLORS
+from infenv.registry.colors import normalize_color
+from infenv.registry.goals import GOAL_DEFS
+from infenv.registry.goals import get_goal_def
+from infenv.registry.objects import OBJECT_DEFS
+from infenv.registry.objects import get_object_def
+from infenv.registry.objects import is_known_object_type
 
 
 Position: TypeAlias = tuple[int, int]

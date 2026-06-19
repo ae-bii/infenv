@@ -437,7 +437,7 @@ def task_request_from_scene_request(
     """Convert a legacy scene request into a richer task request."""
     mission_text = mission if mission is not None else _summarize_scene_request(scene_request)
     return TaskRequest(
-        template=_infer_template_name(scene_request),
+        template=_infer_template_name(scene_request, mission_text),
         width=scene_request.width,
         height=scene_request.height,
         difficulty=scene_request.difficulty,
@@ -956,9 +956,71 @@ def _location_hint_value(location_hint: LocationHint | str) -> str:
     return location_hint
 
 
-def _infer_template_name(scene_request: SceneRequest) -> str:
+def _infer_template_name(scene_request: SceneRequest, prompt_text: str | None = None) -> str:
     """Best-effort template label for a legacy request."""
+    if prompt_text is not None:
+        inferred = _infer_wave1_template_name(prompt_text, scene_request)
+        if inferred is not None:
+            return inferred
     return scene_request.family
+
+
+def _infer_wave1_template_name(
+    prompt_text: str,
+    scene_request: SceneRequest,
+) -> str | None:
+    normalized = _normalize_prompt(prompt_text)
+    goal = scene_request.goal
+    target_type = (goal.target_type or "").strip().lower() if goal.target_type is not None else ""
+
+    if "empty" in normalized and "room" in normalized:
+        return "empty"
+
+    if "four rooms" in normalized or "four room" in normalized:
+        return "four_rooms"
+
+    if "multi room" in normalized or "multi-room" in normalized or "chain of rooms" in normalized:
+        return "multi_room"
+
+    if "put near" in normalized or "next to" in normalized or "beside" in normalized:
+        return "put_near"
+
+    if "fetch" in normalized:
+        return "fetch"
+
+    if "door key" in normalized or "door_key" in normalized or "key task" in normalized:
+        return "door_key"
+
+    if "unlock" in normalized and "pick up" in normalized:
+        return "unlock_pickup"
+
+    if "unlock" in normalized and "door" in normalized:
+        return "unlock"
+
+    if (
+        "red" in normalized
+        and "blue" in normalized
+        and "door" in normalized
+        and ("then" in normalized or "sequence" in normalized or "open" in normalized)
+    ):
+        return "red_blue_door"
+
+    if "goto door" in normalized or ("go to" in normalized and target_type == "door"):
+        return "goto_door"
+
+    if "goto object" in normalized or "go to" in normalized:
+        return "goto_object"
+
+    if "locked room" in normalized:
+        return "locked_room"
+
+    if "key corridor" in normalized or "corridor" in normalized:
+        return "key_corridor"
+
+    if "playground" in normalized:
+        return "playground"
+
+    return None
 
 
 def _goal_request_to_goal_expr(goal: GoalRequest) -> GoalExpr | None:
