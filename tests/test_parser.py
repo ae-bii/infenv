@@ -241,6 +241,75 @@ def test_parse_prompt_uses_llm_adapter_when_enabled(monkeypatch) -> None:
     assert request.seed == 11
 
 
+def test_parse_task_request_uses_llm_adapter_when_enabled(monkeypatch) -> None:
+    monkeypatch.setenv("INFENV_USE_LLM", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    prompt = (
+        "make a door_key task with a blue locked door, a blue key, and pick up the key "
+        "after opening the door"
+    )
+
+    def fake_openai_parse_request(payload: dict[str, Any], api_key: str) -> dict[str, object]:
+        assert api_key == "test-key"
+        assert payload["model"] == parser.DEFAULT_LLM_MODEL
+        assert payload["instructions"] == parser.TASK_REQUEST_LLM_SYSTEM_PROMPT
+        assert payload["input"] == f"seed=11\nprompt={prompt}"
+        assert payload["text"]["format"]["schema"] == parser.TASK_REQUEST_JSON_SCHEMA
+        return {
+            "output_text": json.dumps(
+                {
+                    "template": "door_key",
+                    "width": 8,
+                    "height": 8,
+                    "difficulty": 3,
+                    "seed": 999,
+                    "mission": "synthetic mission text",
+                    "colors": ["blue", "chartreuse"],
+                    "object_types": ["door", "key", "goal"],
+                    "num_rooms": 2,
+                    "num_objects": 3,
+                    "num_distractors": 0,
+                    "num_obstacles": 0,
+                    "requires_key": True,
+                    "has_locked_door": True,
+                    "has_lava": False,
+                    "has_dynamic_obstacles": False,
+                    "partial_observability": False,
+                    "memory": False,
+                    "goal_expr": {
+                        "kind": "sequence",
+                        "children": [
+                            {
+                                "kind": "predicate",
+                                "predicate": "unlocked",
+                                "args": {"object": "blue_door_1"},
+                            },
+                            {
+                                "kind": "predicate",
+                                "predicate": "picked_up",
+                                "args": {"object": "blue_key_1"},
+                            },
+                        ],
+                    },
+                }
+            )
+        }
+
+    monkeypatch.setattr(parser, "_openai_parse_request", fake_openai_parse_request)
+
+    request = parse_task_request(prompt, seed=11)
+
+    assert request.template == "door_key"
+    assert request.seed == 11
+    assert request.mission == prompt
+    assert request.colors == ["blue", "chartreuse"]
+    assert request.goal_expr is not None
+    assert request.goal_expr.kind == "sequence"
+    assert request.goal_expr.children[0].predicate == "unlocked"
+    assert request.goal_expr.children[1].predicate == "picked_up"
+
+
 def test_parse_prompt_uses_configured_openai_base_url(monkeypatch) -> None:
     monkeypatch.setenv("INFENV_USE_LLM", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")

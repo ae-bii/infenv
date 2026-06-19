@@ -9,7 +9,7 @@ from enum import StrEnum
 from typing import Any, Literal
 from urllib import error, request as urllib_request
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from infenv.registry.colors import DEFAULT_COLORS
 from infenv.registry.colors import normalize_color
@@ -56,6 +56,36 @@ Valid families: rooms, maze, warehouse.
 Valid colors: open strings; preferred palette: red, blue, green, yellow, purple, grey, orange, brown, pink, white, black.
 Valid goals: pickup, reach_goal, unlock_door, goto_object, place_object.
 Return only JSON."""
+TASK_REQUEST_LLM_SYSTEM_PROMPT = """You translate natural-language environment requests into a MiniGrid-style TaskRequest JSON.
+
+You may choose one template from:
+empty, door_key, unlock, unlock_pickup, blocked_unlock_pickup, key_corridor,
+locked_room, four_rooms, multi_room, goto_object, goto_door, fetch, put_near,
+red_blue_door, lava_gap, crossing, dynamic_obstacles, memory, playground.
+
+Supported object types:
+wall, door, key, ball, box, goal, lava, water, bridge, table, can,
+moving_obstacle, distractor.
+
+Supported colors:
+red, blue, green, yellow, purple, grey, orange, brown, pink, white, black.
+If the user gives another color, preserve it as a string.
+
+Supported goal predicates:
+at, adjacent, has, open, unlocked, picked_up, object_near, object_on,
+reached, avoid.
+
+Use compositional goals:
+- predicate
+- and
+- or
+- not
+- sequence
+
+Return only JSON. Do not include commentary.
+Prefer solvable tasks.
+Set difficulty from 1 to 5.
+Use num_distractors and num_obstacles for clutter."""
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 SCENE_REQUEST_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -307,7 +337,42 @@ def parse_task_request_deterministic(prompt: str, seed: int = 0) -> TaskRequest:
 
 def parse_task_request_with_llm(prompt: str, seed: int = 0) -> TaskRequest:
     """Parse a prompt into TaskRequest using the optional LLM adapter."""
-    return task_request_from_scene_request(parse_prompt_with_llm(prompt, seed=seed), mission=prompt)
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if os.environ.get("INFENV_USE_LLM") != "1" or not api_key:
+        return parse_task_request_deterministic(prompt, seed=seed)
+
+    payload = {
+        "model": os.environ.get("INFENV_LLM_MODEL", DEFAULT_LLM_MODEL),
+        "instructions": TASK_REQUEST_LLM_SYSTEM_PROMPT,
+        "input": f"seed={seed}\nprompt={prompt}",
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "strict": True,
+                "name": "task_request",
+                "schema": TASK_REQUEST_JSON_SCHEMA,
+            }
+        },
+    }
+
+    try:
+        response_payload = _openai_parse_request(payload, api_key)
+        raw_text = _extract_output_text(response_payload)
+        parsed_payload = json.loads(raw_text)
+        if not isinstance(parsed_payload, dict):
+            raise ValueError("TaskRequest payload must be a JSON object")
+        parsed_payload.setdefault("seed", seed)
+        parsed_payload.setdefault("mission", prompt)
+        request = TaskRequest.model_validate(parsed_payload)
+        return request.model_copy(update={"seed": seed, "mission": prompt})
+    except (
+        OSError,
+        ValueError,
+        ValidationError,
+        json.JSONDecodeError,
+        error.URLError,
+    ):
+        return parse_task_request_deterministic(prompt, seed=seed)
 
 
 def parse_prompt_deterministic(prompt: str, seed: int = 0) -> SceneRequest:
