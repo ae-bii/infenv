@@ -4,14 +4,32 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import asdict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
+from typing import Callable
+from typing import Protocol
+from typing import TypeVar
+
+from infenv.artifacts import write_json
+from infenv.artifacts import write_text
 
 _DOTENV_LOADED = False
+_STRUCTURED_OUTPUT_ATTEMPTS = 2
+T = TypeVar("T")
 
 
 class LLMClient(Protocol):
     """Protocol for a JSON- and text-capable LLM client."""
+
+    def complete_json_raw(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+    ) -> str: ...
 
     def complete_json(
         self,
@@ -19,11 +37,9 @@ class LLMClient(Protocol):
         system: str,
         prompt: str,
         schema: dict[str, Any],
-    ) -> dict[str, Any]:
-        ...
+    ) -> dict[str, Any]: ...
 
-    def complete_text(self, *, system: str, prompt: str) -> str:
-        ...
+    def complete_text(self, *, system: str, prompt: str) -> str: ...
 
 
 def _load_dotenv_once() -> None:
@@ -55,6 +71,69 @@ def _load_dotenv_once() -> None:
     _DOTENV_LOADED = True
 
 
+@dataclass(slots=True)
+class StructuredOutputAttempt:
+    """One attempt to coerce a structured LLM response."""
+
+    attempt: int
+    mode: str
+    error: str
+    raw_response: str | None = None
+
+
+class StructuredOutputError(RuntimeError):
+    """Raised when a structured output never validates."""
+
+    def __init__(
+        self,
+        *,
+        component: str,
+        expected_type: str,
+        model: str,
+        client_label: str,
+        attempts: list[StructuredOutputAttempt],
+    ):
+        self.component = component
+        self.expected_type = expected_type
+        self.model = model
+        self.client_label = client_label
+        self.attempts = attempts
+        super().__init__(self._build_message())
+
+    def _build_message(self) -> str:
+        latest_error = self.attempts[-1].error if self.attempts else "unknown error"
+        return (
+            f"{self.component} failed to produce valid {self.expected_type} JSON "
+            f"with model={self.model} via {self.client_label} after "
+            f"{len(self.attempts)} attempts. Last error: {latest_error}"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable representation for artifacts."""
+
+        return {
+            "component": self.component,
+            "expected_type": self.expected_type,
+            "model": self.model,
+            "client_label": self.client_label,
+            "attempts": [asdict(attempt) for attempt in self.attempts],
+            "message": str(self),
+        }
+
+    def raw_response_text(self) -> str:
+        """Return the raw model payloads across all attempts."""
+
+        if not self.attempts:
+            return ""
+
+        chunks: list[str] = []
+        for attempt in self.attempts:
+            chunks.append(f"# attempt {attempt.attempt} ({attempt.mode})")
+            chunks.append(attempt.raw_response or "<no raw response>")
+            chunks.append("")
+        return "\n".join(chunks).rstrip() + "\n"
+
+
 class OpenAIClient:
     """OpenAI Responses API client."""
 
@@ -78,13 +157,13 @@ class OpenAIClient:
         base_url = os.environ.get("OPENAI_BASE_URL") or None
         return OpenAI(api_key=api_key, base_url=base_url)
 
-    def complete_json(
+    def complete_json_raw(
         self,
         *,
         system: str,
         prompt: str,
         schema: dict[str, Any],
-    ) -> dict[str, Any]:
+    ) -> str:
         client = self._client()
         response = client.responses.create(
             model=self.model,
@@ -102,6 +181,16 @@ class OpenAIClient:
         payload = response.output_text
         if not payload:
             raise RuntimeError("OpenAI returned an empty JSON payload")
+        return payload
+
+    def complete_json(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        payload = self.complete_json_raw(system=system, prompt=prompt, schema=schema)
         try:
             return json.loads(payload)
         except json.JSONDecodeError as exc:
@@ -122,6 +211,16 @@ class OpenAIClient:
 
 class MockLLMClient:
     """Deterministic offline client for tests and smoke runs."""
+
+    def complete_json_raw(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        schema: dict[str, Any],
+    ) -> str:
+        payload = self.complete_json(system=system, prompt=prompt, schema=schema)
+        return json.dumps(payload, indent=2, sort_keys=True)
 
     def complete_json(
         self,
@@ -171,6 +270,102 @@ class MockLLMClient:
         return "mock response"
 
 
+def complete_structured_output(
+    llm: LLMClient,
+    *,
+    component: str,
+    expected_type: str,
+    system: str,
+    prompt: str,
+    schema: dict[str, Any],
+    validator: Callable[[Any], T],
+    max_attempts: int = _STRUCTURED_OUTPUT_ATTEMPTS,
+) -> T:
+    """Request, retry, and validate a structured LLM response."""
+
+    attempts: list[StructuredOutputAttempt] = []
+    current_prompt = prompt
+
+    for attempt_index in range(1, max_attempts + 1):
+        mode = "schema" if attempt_index == 1 else "repair"
+        raw_response: str | None = None
+
+        try:
+            if attempt_index == 1:
+                raw_response = _complete_json_raw(
+                    llm, system=system, prompt=current_prompt, schema=schema
+                )
+            else:
+                raw_response = llm.complete_text(system=system, prompt=current_prompt)
+        except Exception as exc:
+            attempts.append(
+                StructuredOutputAttempt(
+                    attempt=attempt_index,
+                    mode=mode,
+                    error=_format_exception(exc),
+                    raw_response=raw_response,
+                )
+            )
+            current_prompt = _build_repair_prompt(
+                component=component,
+                original_prompt=prompt,
+                expected_type=expected_type,
+                schema=schema,
+                raw_response=raw_response,
+                error=_format_exception(exc),
+            )
+            continue
+
+        try:
+            payload = json.loads(raw_response)
+        except Exception as exc:
+            attempts.append(
+                StructuredOutputAttempt(
+                    attempt=attempt_index,
+                    mode=mode,
+                    error=_format_exception(exc),
+                    raw_response=raw_response,
+                )
+            )
+            current_prompt = _build_repair_prompt(
+                component=component,
+                original_prompt=prompt,
+                expected_type=expected_type,
+                schema=schema,
+                raw_response=raw_response,
+                error=_format_exception(exc),
+            )
+            continue
+
+        try:
+            return validator(payload)
+        except Exception as exc:
+            attempts.append(
+                StructuredOutputAttempt(
+                    attempt=attempt_index,
+                    mode=mode,
+                    error=_format_exception(exc),
+                    raw_response=raw_response,
+                )
+            )
+            current_prompt = _build_repair_prompt(
+                component=component,
+                original_prompt=prompt,
+                expected_type=expected_type,
+                schema=schema,
+                raw_response=raw_response,
+                error=_format_exception(exc),
+            )
+
+    raise StructuredOutputError(
+        component=component,
+        expected_type=expected_type,
+        model=_model_name_for_client(llm),
+        client_label=_client_label_for_client(llm),
+        attempts=attempts,
+    )
+
+
 def make_llm_client(provider: str, model: str) -> LLMClient:
     if provider == "mock":
         return MockLLMClient()
@@ -198,6 +393,77 @@ def default_navigator_model() -> str:
 
     _load_dotenv_once()
     return os.environ.get("INFENV_NAVIGATOR_MODEL") or default_llm_model()
+
+
+def _complete_json_raw(
+    llm: LLMClient,
+    *,
+    system: str,
+    prompt: str,
+    schema: dict[str, Any],
+) -> str:
+    complete_json_raw = getattr(llm, "complete_json_raw", None)
+    if callable(complete_json_raw):
+        return complete_json_raw(system=system, prompt=prompt, schema=schema)
+    payload = llm.complete_json(system=system, prompt=prompt, schema=schema)
+    return json.dumps(payload, indent=2, sort_keys=True, default=str)
+
+
+def _build_repair_prompt(
+    *,
+    component: str,
+    original_prompt: str,
+    expected_type: str,
+    schema: dict[str, Any],
+    raw_response: str | None,
+    error: str,
+) -> str:
+    response_text = raw_response if raw_response else "<empty>"
+    return (
+        f"You are repairing a failed {component} response.\n\n"
+        f"Original instruction:\n{original_prompt}\n\n"
+        f"Previous {expected_type} response:\n{_truncate_text(response_text)}\n\n"
+        f"Error:\n{error}\n\n"
+        "Return only a single JSON object that matches this schema. "
+        "Do not include markdown, code fences, or extra commentary.\n\n"
+        f"Schema:\n{json.dumps(schema, indent=2, sort_keys=True)}"
+    )
+
+
+def _truncate_text(text: str, *, limit: int = 6000) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "\n...[truncated]..."
+
+
+def _format_exception(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _model_name_for_client(llm: LLMClient) -> str:
+    model = getattr(llm, "model", None)
+    return str(model) if model else "unknown"
+
+
+def _client_label_for_client(llm: LLMClient) -> str:
+    if isinstance(llm, MockLLMClient):
+        return "mock client"
+    if isinstance(llm, OpenAIClient):
+        return "OpenAI-compatible client"
+    return type(llm).__name__
+
+
+def write_structured_output_artifacts(
+    save_dir: Path,
+    *,
+    prefix: str,
+    error: StructuredOutputError,
+) -> None:
+    """Write text and JSON artifacts for a structured-output failure."""
+
+    write_text(save_dir / f"{prefix}_error.txt", str(error) + "\n")
+    write_json(save_dir / f"{prefix}_error.json", error.to_dict())
+    write_text(save_dir / f"{prefix}_raw_response.txt", error.raw_response_text())
 
 
 def _extract_command(prompt: str) -> str:

@@ -350,9 +350,7 @@ def _load_resolved_env_spec(
     env_id: str | None = None,
 ) -> ResolvedEnvSpec:
     if resolved_env_spec is not None:
-        return ResolvedEnvSpec.model_validate_json(
-            resolved_env_spec.read_text(encoding="utf-8")
-        )
+        return ResolvedEnvSpec.model_validate_json(resolved_env_spec.read_text(encoding="utf-8"))
     if env_id is None:
         raise ValueError("run/replay requires --resolved-env-spec or --env-id")
     template = _template_name_for_env_id(env_id)
@@ -394,6 +392,5 @@ def _run_command_text(
             f"--llm-provider {llm_provider} --model {model}\n"
         )
     return (
-        f"run --env-id {env_id} --policy {policy} "
-        f"--llm-provider {llm_provider} --model {model}\n"
+        f"run --env-id {env_id} --policy {policy} --llm-provider {llm_provider} --model {model}\n"
     )

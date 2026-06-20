@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from infenv.llm import LLMClient
+from infenv.llm import complete_structured_output
 from infenv.specs import TaskSpec
 
 
@@ -39,12 +40,15 @@ class LLMEnvironmentPlanner:
         self.llm = llm
 
     def plan(self, prompt: str, *, seed: int = 0) -> TaskSpec:
-        payload = self.llm.complete_json(
+        task = complete_structured_output(
+            self.llm,
+            component="planner",
+            expected_type="TaskSpec",
             system=PLANNER_SYSTEM_PROMPT,
             prompt=f"seed={seed}\ncommand={prompt}",
             schema=TaskSpec.model_json_schema(),
+            validator=TaskSpec.model_validate,
         )
-        task = TaskSpec.model_validate(payload)
         return _normalize_task(task, prompt=prompt, seed=seed)
 
 
@@ -55,12 +59,15 @@ class MockEnvironmentPlanner:
         self.llm = llm
 
     def plan(self, prompt: str, *, seed: int = 0) -> TaskSpec:
-        payload = self.llm.complete_json(
+        task = complete_structured_output(
+            self.llm,
+            component="planner",
+            expected_type="TaskSpec",
             system=PLANNER_SYSTEM_PROMPT,
             prompt=f"seed={seed}\ncommand={prompt}",
             schema=TaskSpec.model_json_schema(),
+            validator=TaskSpec.model_validate,
         )
-        task = TaskSpec.model_validate(payload)
         return _normalize_task(task, prompt=prompt, seed=seed, force_mission=True)
 
 

@@ -6,7 +6,9 @@ from pathlib import Path
 
 from infenv.artifacts import write_json, write_text
 from infenv.compiler import compile_task
+from infenv.llm import StructuredOutputError
 from infenv.llm import make_llm_client
+from infenv.llm import write_structured_output_artifacts
 from infenv.planner import make_planner
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
@@ -21,6 +23,7 @@ class AgentHarness:
 
     def run(self, config: AgentRunConfig, *, save_dir: Path) -> dict:
         save_dir.mkdir(parents=True, exist_ok=True)
+        write_text(save_dir / "command.txt", config.prompt + "\n")
 
         planner_llm = make_llm_client(config.llm_provider, config.planner_model)
         planner = make_planner(config.llm_provider, planner_llm)
@@ -30,14 +33,20 @@ class AgentHarness:
             f"{_client_label(config.llm_provider)}",
             disable=not config.show_progress,
         )
-        task = planner.plan(config.prompt, seed=config.seed)
+        try:
+            task = planner.plan(config.prompt, seed=config.seed)
+        except StructuredOutputError as exc:
+            status(
+                f"planner failed after retries: {exc}",
+                disable=not config.show_progress,
+            )
+            write_structured_output_artifacts(save_dir, prefix="planner", error=exc)
+            raise
         status(
             f"compiled task -> template={task.template}",
             disable=not config.show_progress,
         )
         resolved = compile_task(task)
-
-        write_text(save_dir / "command.txt", config.prompt + "\n")
         write_json(save_dir / "task_spec.json", task)
         write_json(save_dir / "resolved_env_spec.json", resolved)
 

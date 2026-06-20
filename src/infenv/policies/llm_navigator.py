@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel
+from pydantic import field_validator
 
 from infenv.actions import VALID_ACTION_NAMES
 from infenv.llm import LLMClient
+from infenv.llm import complete_structured_output
 from infenv.observation_text import make_text_observation
 
 
@@ -39,6 +41,14 @@ class NavigatorResponse(BaseModel):
 
     action: str
     reason: str
+
+    @field_validator("action")
+    @classmethod
+    def _validate_action(cls, value: str) -> str:
+        action = value.strip().lower()
+        if action not in VALID_ACTION_NAMES:
+            raise ValueError(f"unsupported navigator action: {value}")
+        return action
 
 
 class LLMNavigatorPolicy:
@@ -72,19 +82,17 @@ Recent action history:
 Choose the next action.
 """.strip()
 
-        payload = self.llm.complete_json(
+        response = complete_structured_output(
+            self.llm,
+            component="navigator",
+            expected_type="NavigatorResponse",
             system=NAVIGATOR_SYSTEM_PROMPT,
             prompt=prompt,
             schema=NavigatorResponse.model_json_schema(),
+            validator=NavigatorResponse.model_validate,
         )
-        response = NavigatorResponse.model_validate(payload)
-        action = response.action.strip().lower()
-
-        if action not in VALID_ACTION_NAMES:
-            action = "done"
-            self.last_reason = "invalid action from LLM; defaulted to done"
-        else:
-            self.last_reason = response.reason
+        action = response.action
+        self.last_reason = response.reason
 
         self.history.append({"action": action, "reason": self.last_reason})
         return action

@@ -186,7 +186,9 @@ def validate_agent_run(
                         navigator_llm = make_llm_client(llm_provider, config.navigator_model)
                         policy = LLMNavigatorPolicy(navigator_llm)
                     navigator_action = policy.act(obs, info=info)
-                    passed = isinstance(navigator_action, str) and navigator_action in VALID_ACTION_NAMES
+                    passed = (
+                        isinstance(navigator_action, str) and navigator_action in VALID_ACTION_NAMES
+                    )
                     _append_check(
                         checks,
                         step_name,

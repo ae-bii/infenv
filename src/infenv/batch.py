@@ -372,7 +372,9 @@ def _evaluate_run(
 
 def _compute_metrics(prompt_cases: list[PromptCase], runs: list[BatchRunResult]) -> BatchMetrics:
     failure_reasons = Counter(
-        run.failure_reason for run in runs if run.failure_reason is not None and run.failure_reason != ""
+        run.failure_reason
+        for run in runs
+        if run.failure_reason is not None and run.failure_reason != ""
     )
     return BatchMetrics(
         num_prompts=len(prompt_cases),

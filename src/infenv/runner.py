@@ -8,7 +8,10 @@ from typing import Any
 
 from infenv.actions import action_name
 from infenv.artifacts import ensure_dir, save_frame, write_json, write_summary
+from infenv.llm import StructuredOutputError
+from infenv.llm import write_structured_output_artifacts
 from infenv.observation_text import make_text_observation
+from infenv.progress import status
 from infenv.progress import track
 
 
@@ -54,6 +57,7 @@ class PolicyRunner:
         preview_saved = False
         last_action: str | None = None
         last_reward: float | None = None
+        failure_error: StructuredOutputError | None = None
 
         if self.save_dir is not None:
             frame = self.env.render()
@@ -61,54 +65,61 @@ class PolicyRunner:
                 save_frame(self.save_dir / "preview.png", frame)
                 preview_saved = True
 
-        for step in track(
-            range(self.max_steps),
-            total=self.max_steps,
-            desc="navigating",
-            disable=not self.show_progress,
-        ):
-            observation_text = make_text_observation(
-                obs,
-                info,
-                last_action=last_action,
-                last_reward=last_reward,
-                step=step,
+        try:
+            for step in track(
+                range(self.max_steps),
+                total=self.max_steps,
+                desc="navigating",
+                disable=not self.show_progress,
+            ):
+                observation_text = make_text_observation(
+                    obs,
+                    info,
+                    last_action=last_action,
+                    last_reward=last_reward,
+                    step=step,
+                )
+
+                action = self.policy.act(obs, info=info)
+                obs, reward, terminated, truncated, info = self.env.step(action)
+                total_reward += float(reward)
+
+                frame_path = None
+                if self.save_dir is not None and self.save_frames:
+                    frame = self.env.render()
+                    if frame is not None:
+                        frame_path = self.save_dir / "frames" / f"{step:06d}.png"
+                        save_frame(frame_path, frame)
+
+                trace.append(
+                    {
+                        "step": step,
+                        "observation_text": observation_text,
+                        "action": action_name(action),
+                        "llm_reason": getattr(self.policy, "last_reason", None),
+                        "reward": float(reward),
+                        "terminated": bool(terminated),
+                        "truncated": bool(truncated),
+                        "success": bool(info.get("success", False))
+                        or (bool(terminated) and not bool(truncated) and float(reward) > 0.0),
+                        "agent_position": info.get("agent_position"),
+                        "inventory": list(info.get("inventory", [])),
+                        "info": _json_safe_info(info),
+                        "frame_path": str(frame_path) if frame_path is not None else None,
+                    }
+                )
+
+                last_action = action_name(action)
+                last_reward = float(reward)
+
+                if terminated or truncated or last_action == "done":
+                    break
+        except StructuredOutputError as exc:
+            failure_error = exc
+            status(
+                f"navigation failed after retries: {exc}",
+                disable=not self.show_progress,
             )
-
-            action = self.policy.act(obs, info=info)
-            obs, reward, terminated, truncated, info = self.env.step(action)
-            total_reward += float(reward)
-
-            frame_path = None
-            if self.save_dir is not None and self.save_frames:
-                frame = self.env.render()
-                if frame is not None:
-                    frame_path = self.save_dir / "frames" / f"{step:06d}.png"
-                    save_frame(frame_path, frame)
-
-            trace.append(
-                {
-                    "step": step,
-                    "observation_text": observation_text,
-                    "action": action_name(action),
-                    "llm_reason": getattr(self.policy, "last_reason", None),
-                    "reward": float(reward),
-                    "terminated": bool(terminated),
-                    "truncated": bool(truncated),
-                    "success": bool(info.get("success", False))
-                    or (bool(terminated) and not bool(truncated) and float(reward) > 0.0),
-                    "agent_position": info.get("agent_position"),
-                    "inventory": list(info.get("inventory", [])),
-                    "info": _json_safe_info(info),
-                    "frame_path": str(frame_path) if frame_path is not None else None,
-                }
-            )
-
-            last_action = action_name(action)
-            last_reward = float(reward)
-
-            if terminated or truncated or last_action == "done":
-                break
 
         final_info = _json_safe_info(info)
         result = {
@@ -126,6 +137,17 @@ class PolicyRunner:
             "mission": final_info.get("mission"),
         }
 
+        if failure_error is not None:
+            result.update(
+                {
+                    "success": False,
+                    "error": str(failure_error),
+                    "failed_component": failure_error.component,
+                    "failed_model": failure_error.model,
+                    "failed_client": failure_error.client_label,
+                }
+            )
+
         if self.save_dir is not None:
             write_json(self.save_dir / "trace.json", trace)
             write_json(self.save_dir / "run_result.json", result)
@@ -140,9 +162,19 @@ class PolicyRunner:
                     "total_reward": total_reward,
                     "terminated": bool(terminated),
                     "truncated": bool(truncated),
+                    "status": "failed" if failure_error is not None else "completed",
+                    "error": str(failure_error) if failure_error is not None else "",
                 },
             )
+            if failure_error is not None:
+                write_structured_output_artifacts(
+                    self.save_dir,
+                    prefix="navigator",
+                    error=failure_error,
+                )
 
+        if failure_error is not None:
+            raise failure_error
         return result
 
 
