@@ -12,6 +12,7 @@ from infenv.llm import StructuredOutputError
 from infenv.llm import write_structured_output_artifacts
 from infenv.observation_text import make_text_observation
 from infenv.progress import status
+from infenv.progress import spinner
 from infenv.progress import track
 
 
@@ -80,7 +81,11 @@ class PolicyRunner:
                     step=step,
                 )
 
-                action = self.policy.act(obs, info=info)
+                if self.show_progress and hasattr(self.policy, "llm"):
+                    with spinner("waiting for navigator response", disable=not self.show_progress):
+                        action = self.policy.act(obs, info=info)
+                else:
+                    action = self.policy.act(obs, info=info)
                 obs, reward, terminated, truncated, info = self.env.step(action)
                 total_reward += float(reward)
 

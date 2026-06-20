@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import sys
+import threading
+from contextlib import contextmanager
 from collections.abc import Iterable, Iterator
 from typing import TypeVar
 
@@ -44,3 +47,49 @@ def status(message: str, *, disable: bool | None = None) -> None:
     if not progress_enabled(disable):
         return
     tqdm.write(message)
+
+
+@contextmanager
+def spinner(
+    message: str,
+    *,
+    disable: bool | None = None,
+    interval: float = 0.1,
+) -> Iterator[None]:
+    """Display a lightweight terminal spinner while a block is running."""
+
+    if not progress_enabled(disable):
+        yield
+        return
+
+    frames = ("-", "\\", "|", "/")
+    stop_event = threading.Event()
+    lock = threading.Lock()
+    line_width = 0
+
+    def _write_frame(frame: str) -> None:
+        nonlocal line_width
+        text = f"{frame} {message}"
+        with lock:
+            padding = max(0, line_width - len(text))
+            sys.stderr.write("\r" + text + (" " * padding))
+            sys.stderr.flush()
+            line_width = max(line_width, len(text))
+
+    def _run() -> None:
+        index = 0
+        while not stop_event.wait(interval):
+            _write_frame(frames[index % len(frames)])
+            index += 1
+
+    _write_frame(frames[0])
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        thread.join()
+        with lock:
+            sys.stderr.write("\r" + (" " * line_width) + "\r")
+            sys.stderr.flush()

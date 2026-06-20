@@ -12,6 +12,7 @@ from infenv.llm import write_structured_output_artifacts
 from infenv.planner import make_planner
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
+from infenv.progress import spinner
 from infenv.progress import status
 from infenv.runner import PolicyRunner
 from infenv.runtime import MiniGridRuntime
@@ -34,7 +35,8 @@ class AgentHarness:
             disable=not config.show_progress,
         )
         try:
-            task = planner.plan(config.prompt, seed=config.seed)
+            with spinner("waiting for planner response", disable=not config.show_progress):
+                task = planner.plan(config.prompt, seed=config.seed)
         except StructuredOutputError as exc:
             status(
                 f"planner failed after retries: {exc}",
