@@ -17,6 +17,11 @@ from infenv.artifacts import write_text
 
 _DOTENV_LOADED = False
 _STRUCTURED_OUTPUT_ATTEMPTS = 2
+_DEFAULT_OPENAI_TIMEOUT_SECONDS = 30.0
+_DEFAULT_PLANNER_TIMEOUT_SECONDS = 45.0
+_DEFAULT_NAVIGATOR_TIMEOUT_SECONDS = 20.0
+_DEFAULT_PLANNER_MAX_ATTEMPTS = 2
+_DEFAULT_NAVIGATOR_MAX_ATTEMPTS = 2
 T = TypeVar("T")
 
 
@@ -79,6 +84,9 @@ class StructuredOutputAttempt:
     mode: str
     error: str
     raw_response: str | None = None
+    prompt_tier: str | None = None
+    prompt_chars: int | None = None
+    prompt_tokens: int | None = None
 
 
 class StructuredOutputError(RuntimeError):
@@ -128,7 +136,14 @@ class StructuredOutputError(RuntimeError):
 
         chunks: list[str] = []
         for attempt in self.attempts:
-            chunks.append(f"# attempt {attempt.attempt} ({attempt.mode})")
+            meta_bits = [attempt.mode]
+            if attempt.prompt_tier is not None:
+                meta_bits.append(f"tier={attempt.prompt_tier}")
+            if attempt.prompt_chars is not None:
+                meta_bits.append(f"chars={attempt.prompt_chars}")
+            if attempt.prompt_tokens is not None:
+                meta_bits.append(f"tokens~{attempt.prompt_tokens}")
+            chunks.append(f"# attempt {attempt.attempt} ({', '.join(meta_bits)})")
             chunks.append(attempt.raw_response or "<no raw response>")
             chunks.append("")
         return "\n".join(chunks).rstrip() + "\n"
@@ -137,8 +152,9 @@ class StructuredOutputError(RuntimeError):
 class OpenAIClient:
     """OpenAI Responses API client."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, *, timeout_seconds: float | None = None):
         self.model = model
+        self.timeout_seconds = timeout_seconds
 
     def _client(self):
         _load_dotenv_once()
@@ -155,7 +171,13 @@ class OpenAIClient:
             raise RuntimeError("openai package is missing. Run: uv sync --extra llm") from exc
 
         base_url = os.environ.get("OPENAI_BASE_URL") or None
-        return OpenAI(api_key=api_key, base_url=base_url)
+        timeout_seconds = self.timeout_seconds or _openai_timeout_seconds()
+        return OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout_seconds,
+            max_retries=0,
+        )
 
     def complete_json_raw(
         self,
@@ -165,10 +187,12 @@ class OpenAIClient:
         schema: dict[str, Any],
     ) -> str:
         client = self._client()
+        timeout_seconds = self.timeout_seconds or _openai_timeout_seconds()
         response = client.responses.create(
             model=self.model,
             instructions=system,
             input=prompt,
+            timeout=timeout_seconds,
             text={
                 "format": {
                     "type": "json_schema",
@@ -178,9 +202,12 @@ class OpenAIClient:
                 }
             },
         )
-        payload = response.output_text
+        payload = _extract_openai_response_text(response)
         if not payload:
-            raise RuntimeError("OpenAI returned an empty JSON payload")
+            raise RuntimeError(
+                "OpenAI returned an empty JSON payload; "
+                f"response shape: {_response_shape_summary(response)}"
+            )
         return payload
 
     def complete_json(
@@ -192,20 +219,25 @@ class OpenAIClient:
     ) -> dict[str, Any]:
         payload = self.complete_json_raw(system=system, prompt=prompt, schema=schema)
         try:
-            return json.loads(payload)
-        except json.JSONDecodeError as exc:
+            return _parse_json_response(payload)
+        except Exception as exc:
             raise RuntimeError(f"OpenAI returned invalid JSON: {payload}") from exc
 
     def complete_text(self, *, system: str, prompt: str) -> str:
         client = self._client()
+        timeout_seconds = self.timeout_seconds or _openai_timeout_seconds()
         response = client.responses.create(
             model=self.model,
             instructions=system,
             input=prompt,
+            timeout=timeout_seconds,
         )
-        payload = response.output_text
+        payload = _extract_openai_response_text(response)
         if not payload:
-            raise RuntimeError("OpenAI returned an empty text payload")
+            raise RuntimeError(
+                "OpenAI returned an empty text payload; "
+                f"response shape: {_response_shape_summary(response)}"
+            )
         return payload
 
 
@@ -230,7 +262,6 @@ class MockLLMClient:
         schema: dict[str, Any],
     ) -> dict[str, Any]:
         del system
-        lower_prompt = prompt.lower()
         schema_text = json.dumps(schema).lower()
 
         if "action" in schema_text and "reason" in schema_text:
@@ -240,7 +271,9 @@ class MockLLMClient:
             }
 
         command = _extract_command(prompt)
+        lower_command = command.lower()
         template, size, env_id, difficulty = _infer_task_shape(command)
+        use_custom_layout = template == "custom"
 
         return {
             "prompt": command,
@@ -257,12 +290,12 @@ class MockLLMClient:
             "num_objects": None,
             "num_distractors": 0,
             "num_obstacles": 0,
-            "colors": _extract_colors(lower_prompt),
-            "object_types": _extract_object_types(lower_prompt),
+            "colors": _extract_colors(lower_command),
+            "object_types": _extract_object_types(lower_command),
             "goal": {"kind": "freeform", "text": command},
             "requires_navigation": True,
-            "use_custom_layout": False,
-            "custom_layout_hint": None,
+            "use_custom_layout": use_custom_layout,
+            "custom_layout_hint": command if use_custom_layout else None,
         }
 
     def complete_text(self, *, system: str, prompt: str) -> str:
@@ -280,81 +313,94 @@ def complete_structured_output(
     schema: dict[str, Any],
     validator: Callable[[Any], T],
     max_attempts: int = _STRUCTURED_OUTPUT_ATTEMPTS,
+    local_repair: Callable[[StructuredOutputAttempt], T | None] | None = None,
 ) -> T:
     """Request, retry, and validate a structured LLM response."""
 
     attempts: list[StructuredOutputAttempt] = []
     current_prompt = prompt
+    request_mode = "schema"
 
     for attempt_index in range(1, max_attempts + 1):
-        mode = "schema" if attempt_index == 1 else "repair"
         raw_response: str | None = None
 
         try:
-            if attempt_index == 1:
+            if request_mode in {"schema", "retry_schema"}:
                 raw_response = _complete_json_raw(
                     llm, system=system, prompt=current_prompt, schema=schema
                 )
             else:
                 raw_response = llm.complete_text(system=system, prompt=current_prompt)
         except Exception as exc:
-            attempts.append(
-                StructuredOutputAttempt(
-                    attempt=attempt_index,
-                    mode=mode,
-                    error=_format_exception(exc),
-                    raw_response=raw_response,
-                )
+            failure = StructuredOutputAttempt(
+                attempt=attempt_index,
+                mode=request_mode,
+                error=_format_exception(exc),
+                raw_response=raw_response,
             )
-            current_prompt = _build_repair_prompt(
+            attempts.append(failure)
+            if local_repair is not None:
+                recovered = local_repair(failure)
+                if recovered is not None:
+                    return recovered
+            request_mode = _next_retry_mode(failure)
+            current_prompt = _next_retry_prompt(
+                request_mode=request_mode,
                 component=component,
                 original_prompt=prompt,
                 expected_type=expected_type,
                 schema=schema,
-                raw_response=raw_response,
-                error=_format_exception(exc),
+                failure=failure,
             )
             continue
 
         try:
-            payload = json.loads(raw_response)
+            payload = _parse_json_response(raw_response)
         except Exception as exc:
-            attempts.append(
-                StructuredOutputAttempt(
-                    attempt=attempt_index,
-                    mode=mode,
-                    error=_format_exception(exc),
-                    raw_response=raw_response,
-                )
+            failure = StructuredOutputAttempt(
+                attempt=attempt_index,
+                mode=request_mode,
+                error=_format_exception(exc),
+                raw_response=raw_response,
             )
-            current_prompt = _build_repair_prompt(
+            attempts.append(failure)
+            if local_repair is not None:
+                recovered = local_repair(failure)
+                if recovered is not None:
+                    return recovered
+            request_mode = _next_retry_mode(failure)
+            current_prompt = _next_retry_prompt(
+                request_mode=request_mode,
                 component=component,
                 original_prompt=prompt,
                 expected_type=expected_type,
                 schema=schema,
-                raw_response=raw_response,
-                error=_format_exception(exc),
+                failure=failure,
             )
             continue
 
         try:
             return validator(payload)
         except Exception as exc:
-            attempts.append(
-                StructuredOutputAttempt(
-                    attempt=attempt_index,
-                    mode=mode,
-                    error=_format_exception(exc),
-                    raw_response=raw_response,
-                )
+            failure = StructuredOutputAttempt(
+                attempt=attempt_index,
+                mode=request_mode,
+                error=_format_exception(exc),
+                raw_response=raw_response,
             )
-            current_prompt = _build_repair_prompt(
+            attempts.append(failure)
+            if local_repair is not None:
+                recovered = local_repair(failure)
+                if recovered is not None:
+                    return recovered
+            request_mode = _next_retry_mode(failure)
+            current_prompt = _next_retry_prompt(
+                request_mode=request_mode,
                 component=component,
                 original_prompt=prompt,
                 expected_type=expected_type,
                 schema=schema,
-                raw_response=raw_response,
-                error=_format_exception(exc),
+                failure=failure,
             )
 
     raise StructuredOutputError(
@@ -366,11 +412,11 @@ def complete_structured_output(
     )
 
 
-def make_llm_client(provider: str, model: str) -> LLMClient:
+def make_llm_client(provider: str, model: str, *, role: str = "default") -> LLMClient:
     if provider == "mock":
         return MockLLMClient()
     if provider == "openai":
-        return OpenAIClient(model=model)
+        return OpenAIClient(model=model, timeout_seconds=openai_timeout_seconds_for_role(role))
     raise ValueError(f"unknown llm provider: {provider}")
 
 
@@ -395,6 +441,47 @@ def default_navigator_model() -> str:
     return os.environ.get("INFENV_NAVIGATOR_MODEL") or default_llm_model()
 
 
+def _openai_timeout_seconds() -> float:
+    raw_timeout = os.environ.get("OPENAI_TIMEOUT_SECONDS")
+    if raw_timeout is None or raw_timeout.strip() == "":
+        return _DEFAULT_OPENAI_TIMEOUT_SECONDS
+    return _parse_positive_timeout(raw_timeout, "OPENAI_TIMEOUT_SECONDS")
+
+
+def openai_timeout_seconds_for_role(role: str) -> float:
+    """Return the configured timeout for the given LLM role."""
+
+    _load_dotenv_once()
+    env_map = {
+        "planner": ("INFENV_PLANNER_TIMEOUT_SECONDS", _DEFAULT_PLANNER_TIMEOUT_SECONDS),
+        "navigator": ("INFENV_NAVIGATOR_TIMEOUT_SECONDS", _DEFAULT_NAVIGATOR_TIMEOUT_SECONDS),
+    }
+    env_key, role_default = env_map.get(
+        role, ("OPENAI_TIMEOUT_SECONDS", _DEFAULT_OPENAI_TIMEOUT_SECONDS)
+    )
+    raw_timeout = os.environ.get(env_key)
+    if raw_timeout is not None and raw_timeout.strip() != "":
+        return _parse_positive_timeout(raw_timeout, env_key)
+
+    if env_key != "OPENAI_TIMEOUT_SECONDS":
+        fallback = os.environ.get("OPENAI_TIMEOUT_SECONDS")
+        if fallback is not None and fallback.strip() != "":
+            return _parse_positive_timeout(fallback, "OPENAI_TIMEOUT_SECONDS")
+    return role_default
+
+
+def planner_max_attempts() -> int:
+    """Return the configured planner structured-output attempt count."""
+
+    return _attempts_from_env("INFENV_PLANNER_MAX_ATTEMPTS", _DEFAULT_PLANNER_MAX_ATTEMPTS)
+
+
+def navigator_max_attempts() -> int:
+    """Return the configured navigator structured-output attempt count."""
+
+    return _attempts_from_env("INFENV_NAVIGATOR_MAX_ATTEMPTS", _DEFAULT_NAVIGATOR_MAX_ATTEMPTS)
+
+
 def _complete_json_raw(
     llm: LLMClient,
     *,
@@ -407,6 +494,59 @@ def _complete_json_raw(
         return complete_json_raw(system=system, prompt=prompt, schema=schema)
     payload = llm.complete_json(system=system, prompt=prompt, schema=schema)
     return json.dumps(payload, indent=2, sort_keys=True, default=str)
+
+
+def _parse_json_response(raw_response: str) -> Any:
+    text = raw_response.strip()
+    if not text:
+        raise ValueError("empty response payload")
+
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        candidate = _extract_json_candidate(text)
+        if candidate is None:
+            raise ValueError(f"invalid JSON payload: {exc}") from exc
+
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError as candidate_exc:
+            raise ValueError(f"invalid extracted JSON payload: {candidate_exc}") from candidate_exc
+
+
+def _extract_json_candidate(text: str) -> str | None:
+    fenced = _extract_fenced_json(text)
+    if fenced is not None:
+        return fenced
+
+    decoder = json.JSONDecoder()
+    for start_index, character in enumerate(text):
+        if character not in "{[":
+            continue
+        try:
+            payload, end_index = decoder.raw_decode(text[start_index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, (dict, list)):
+            candidate = text[start_index : start_index + end_index].strip()
+            if candidate:
+                return candidate
+    return None
+
+
+def _extract_fenced_json(text: str) -> str | None:
+    fence_start = text.find("```")
+    if fence_start == -1:
+        return None
+
+    fence_end = text.find("```", fence_start + 3)
+    if fence_end == -1:
+        return None
+
+    candidate = text[fence_start + 3 : fence_end].strip()
+    if candidate.lower().startswith("json"):
+        candidate = candidate[4:].strip()
+    return candidate or None
 
 
 def _build_repair_prompt(
@@ -430,6 +570,38 @@ def _build_repair_prompt(
     )
 
 
+def _next_retry_prompt(
+    *,
+    request_mode: str,
+    component: str,
+    original_prompt: str,
+    expected_type: str,
+    schema: dict[str, Any],
+    failure: StructuredOutputAttempt,
+) -> str:
+    if request_mode == "repair":
+        return _build_repair_prompt(
+            component=component,
+            original_prompt=original_prompt,
+            expected_type=expected_type,
+            schema=schema,
+            raw_response=failure.raw_response,
+            error=failure.error,
+        )
+    return original_prompt
+
+
+def _next_retry_mode(failure: StructuredOutputAttempt) -> str:
+    if (
+        failure.raw_response is None
+        or not failure.raw_response.strip()
+        or _looks_like_transport_timeout(failure.error)
+        or _looks_like_empty_response(failure.error)
+    ):
+        return "retry_schema"
+    return "repair"
+
+
 def _truncate_text(text: str, *, limit: int = 6000) -> str:
     if len(text) <= limit:
         return text
@@ -438,6 +610,83 @@ def _truncate_text(text: str, *, limit: int = 6000) -> str:
 
 def _format_exception(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
+
+
+def _looks_like_transport_timeout(error: str) -> bool:
+    lowered = error.lower()
+    return "timeout" in lowered or "timed out" in lowered
+
+
+def _looks_like_empty_response(error: str) -> bool:
+    lowered = error.lower()
+    return "empty response" in lowered or "empty payload" in lowered
+
+
+def _extract_openai_response_text(response: Any) -> str | None:
+    payload = getattr(response, "output_text", None)
+    if isinstance(payload, str) and payload.strip():
+        return payload
+
+    chunks: list[str] = []
+    _collect_response_text(response, chunks)
+    if not chunks:
+        return None
+    text = "\n".join(chunk for chunk in chunks if chunk).strip()
+    return text or None
+
+
+def _collect_response_text(value: Any, chunks: list[str]) -> None:
+    if value is None:
+        return
+
+    if isinstance(value, str):
+        if value.strip():
+            chunks.append(value)
+        return
+
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_response_text(item, chunks)
+        return
+
+    if isinstance(value, dict):
+        for key in ("output_text", "output", "content", "text"):
+            if key in value:
+                _collect_response_text(value[key], chunks)
+        return
+
+    for attr in ("output_text", "output", "content", "text"):
+        if hasattr(value, attr):
+            _collect_response_text(getattr(value, attr), chunks)
+
+
+def _response_shape_summary(response: Any) -> str:
+    payload = response
+    if hasattr(response, "model_dump") and callable(response.model_dump):
+        try:
+            payload = response.model_dump()
+        except Exception:
+            payload = response
+
+    if isinstance(payload, dict):
+        summary: dict[str, Any] = {"keys": sorted(payload)}
+        for key in ("id", "model", "status", "output_text"):
+            if key in payload:
+                value = payload[key]
+                summary[key] = (
+                    value
+                    if isinstance(value, (str, int, float, bool, type(None)))
+                    else type(value).__name__
+                )
+        output = payload.get("output")
+        if isinstance(output, (list, tuple)):
+            summary["output_count"] = len(output)
+            summary["output_types"] = [type(item).__name__ for item in output[:5]]
+        elif output is not None:
+            summary["output_type"] = type(output).__name__
+        return json.dumps(summary, sort_keys=True, default=str)
+
+    return _truncate_text(repr(payload), limit=400)
 
 
 def _model_name_for_client(llm: LLMClient) -> str:
@@ -466,10 +715,44 @@ def write_structured_output_artifacts(
     write_text(save_dir / f"{prefix}_raw_response.txt", error.raw_response_text())
 
 
+def _attempts_from_env(env_key: str, default: int) -> int:
+    _load_dotenv_once()
+    raw_value = os.environ.get(env_key)
+    if raw_value is None or raw_value.strip() == "":
+        return default
+
+    try:
+        parsed = int(raw_value)
+    except ValueError as exc:
+        raise RuntimeError(f"{env_key} must be a positive integer") from exc
+
+    if parsed <= 0:
+        raise RuntimeError(f"{env_key} must be greater than 0")
+    return parsed
+
+
+def _parse_positive_timeout(raw_timeout: str, env_key: str) -> float:
+    try:
+        timeout_seconds = float(raw_timeout)
+    except ValueError as exc:
+        raise RuntimeError(f"{env_key} must be a positive number of seconds") from exc
+
+    if timeout_seconds <= 0:
+        raise RuntimeError(f"{env_key} must be greater than 0")
+    return timeout_seconds
+
+
 def _extract_command(prompt: str) -> str:
+    for line in prompt.splitlines():
+        stripped = line.strip()
+        for prefix in ("command=", "prompt=", "mission="):
+            if stripped.startswith(prefix):
+                return stripped.split("=", 1)[1].strip()
+
     for prefix in ("command=", "prompt=", "mission="):
         if prefix in prompt:
-            return prompt.split(prefix, 1)[1].strip()
+            extracted = prompt.split(prefix, 1)[1].strip()
+            return extracted.splitlines()[0].strip()
     return prompt.strip()
 
 
@@ -525,12 +808,25 @@ def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
         template = _template_from_env_id(env_id)
         return template, _size_for_template(template), env_id, _difficulty_from_text(text)
 
-    if (
+    if "maze" in text and "door" in text and "key" in text and ("lock" in text or "locked" in text):
+        template = "custom"
+    elif (
         "door key" in text
         or "locked door" in text
         or "locked-room" in text
         or ("locked room" in text and "key" in text and "door" in text)
         or ("red key" in text and "door" in text and "goal behind the door" in text)
+        or (
+            "door" in text
+            and "key" in text
+            and (
+                "room" in text
+                or "goal" in text
+                or "maze" in text
+                or "lock" in text
+                or "locked" in text
+            )
+        )
     ):
         template = "door_key"
     elif "unlock pickup" in text or ("unlock" in text and "pickup" in text):
@@ -547,9 +843,22 @@ def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
         template = "four_rooms"
     elif "multi room" in text or "many rooms" in text:
         template = "multi_room"
-    elif "goto object" in text or "go to object" in text:
+    elif (
+        "goto object" in text
+        or "go to object" in text
+        or "move to object" in text
+        or "move to the object" in text
+        or "reach the object" in text
+        or "approach object" in text
+    ):
         template = "goto_object"
-    elif "goto door" in text or "go to door" in text:
+    elif (
+        "goto door" in text
+        or "go to door" in text
+        or "move to the door" in text
+        or "approach the door" in text
+        or "reach the door" in text
+    ):
         template = "goto_door"
     elif "put near" in text:
         template = "put_near"
@@ -557,15 +866,39 @@ def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
         template = "red_blue_door"
     elif "lava gap" in text:
         template = "lava_gap"
+    elif (
+        "obstructed maze" in text
+        or "blocked maze" in text
+        or "maze with obstacles" in text
+        or "obstacle maze" in text
+        or "blocked path" in text
+        or "obstructed path" in text
+    ):
+        template = "custom"
     elif "crossing" in text or "lava crossing" in text:
         template = "crossing"
-    elif "dynamic obstacle" in text or "moving obstacle" in text or "moving obstacles" in text:
+    elif (
+        "dynamic obstacle" in text
+        or "moving obstacle" in text
+        or "moving obstacles" in text
+        or "moving hazards" in text
+        or "maze with moving hazards" in text
+    ):
         template = "dynamic_obstacles"
     elif "memory" in text:
         template = "memory"
     elif "playground" in text:
         template = "playground"
-    elif "fetch" in text or "pick up" in text or "pickup" in text:
+    elif (
+        "fetch" in text
+        or "pick up" in text
+        or "pickup" in text
+        or "target object" in text
+        or "requested object" in text
+        or "requested item" in text
+        or "pick up the requested item" in text
+        or "pick up the target item" in text
+    ):
         template = "fetch"
     else:
         template = "empty"
