@@ -353,6 +353,7 @@ def _materialize_maze_objects(
     object_specs: list[ObjectSpec] = []
     counters: dict[str, int] = {}
     final_path_cell = path[-1]
+    avoid_positions = {final_path_cell}
     door_positions = [door.position for door in doors]
     door_indices = [path.index(position) for position in door_positions if position in path]
     key_positions_by_color = _maze_key_positions(path, doors)
@@ -371,12 +372,24 @@ def _materialize_maze_objects(
             LocationHint.ANY,
             "any",
         }:
-            position = _maze_target_position(path, occupancy, rooms, final_segment_start)
+            position = _maze_target_position(
+                path,
+                occupancy,
+                rooms,
+                final_segment_start,
+                avoid_positions=avoid_positions,
+            )
         elif obj_request.type == "table" and obj_request.location_hint in {
             LocationHint.ANY,
             "any",
         }:
-            position = _maze_table_position(path, occupancy, rooms, final_segment_start)
+            position = _maze_table_position(
+                path,
+                occupancy,
+                rooms,
+                final_segment_start,
+                avoid_positions=avoid_positions,
+            )
         else:
             room = _select_room_for_hint(obj_request.location_hint, rooms)
             position = _pop_position(occupancy[room.id], room, rng)
@@ -459,12 +472,16 @@ def _maze_table_position(
     occupancy: RoomPlacement,
     rooms: list[RoomSpec],
     final_segment_start: int,
+    *,
+    avoid_positions: set[Position] | None = None,
 ) -> Position:
     goal_room = rooms[-1]
+    avoided = avoid_positions or set()
     candidates = [
         position
         for position in occupancy[goal_room.id]
-        if position not in path[:final_segment_start]
+        if position not in path
+        and position not in avoided
         and any(
             neighbor in occupancy[goal_room.id] or neighbor in path
             for neighbor in _neighbors(position)
@@ -472,7 +489,16 @@ def _maze_table_position(
     ]
     if candidates:
         return max(candidates, key=lambda position: position[0] + position[1])
-    return path[min(len(path) - 2, max(final_segment_start, len(path) - 4))]
+
+    off_path = [
+        position
+        for position in occupancy[goal_room.id]
+        if position not in path and position not in avoided
+    ]
+    if off_path:
+        return max(off_path, key=lambda position: position[0] + position[1])
+
+    return path[min(max(0, len(path) - 2), max(final_segment_start, len(path) - 4))]
 
 
 def _maze_target_position(
@@ -480,12 +506,16 @@ def _maze_target_position(
     occupancy: RoomPlacement,
     rooms: list[RoomSpec],
     final_segment_start: int,
+    *,
+    avoid_positions: set[Position] | None = None,
 ) -> Position:
     goal_room = rooms[-1]
+    avoided = avoid_positions or set()
     candidates = [
         position
         for position in occupancy[goal_room.id]
-        if position not in path[:final_segment_start]
+        if position not in path
+        and position not in avoided
         and any(
             neighbor in occupancy[goal_room.id] or neighbor in path
             for neighbor in _neighbors(position)
@@ -493,7 +523,16 @@ def _maze_target_position(
     ]
     if candidates:
         return max(candidates, key=lambda position: position[0] + position[1])
-    return path[min(len(path) - 1, max(final_segment_start, len(path) - 3))]
+
+    off_path = [
+        position
+        for position in occupancy[goal_room.id]
+        if position not in path and position not in avoided
+    ]
+    if off_path:
+        return max(off_path, key=lambda position: position[0] + position[1])
+
+    return path[min(max(0, len(path) - 2), max(final_segment_start, len(path) - 3))]
 
 
 def _warehouse_obstacles(

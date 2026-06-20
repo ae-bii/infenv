@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -129,9 +130,9 @@ class World:
         clone.failure_reason = self.failure_reason
         clone.event_log = list(self.event_log)
         clone.last_event = self.last_event
-        clone.doors = {door_id: door.model_copy(deep=True) for door_id, door in self.doors.items()}
+        clone.doors = {door_id: door.model_copy(deep=False) for door_id, door in self.doors.items()}
         clone.objects = {
-            object_id: obj.model_copy(deep=True) for object_id, obj in self.objects.items()
+            object_id: _clone_object_runtime(obj) for object_id, obj in self.objects.items()
         }
         clone.base_walkable_positions = set(self.base_walkable_positions)
         clone._current_room_id = self._current_room_id
@@ -162,6 +163,7 @@ class World:
                     _freeze_value(obj.state),
                 )
                 for obj in self.objects.values()
+                if _is_dynamic_object(obj)
             )
         )
         return (
@@ -615,6 +617,34 @@ def _freeze_value(value: object) -> object:
     if isinstance(value, set):
         return tuple(sorted(_freeze_value(item) for item in value))
     return value
+
+
+def _clone_object_runtime(obj: ObjectRuntime) -> ObjectRuntime:
+    if not _is_dynamic_object(obj):
+        return obj.model_copy(deep=False)
+
+    return ObjectRuntime(
+        id=obj.id,
+        type=obj.type,
+        position=obj.position,
+        color=obj.color,
+        on=obj.on,
+        pickup=obj.pickup,
+        carried=obj.carried,
+        state=copy.deepcopy(obj.state),
+        contains=obj.contains,
+        hidden=obj.hidden,
+    )
+
+
+def _is_dynamic_object(obj: ObjectRuntime) -> bool:
+    if obj.type in {EntityType.KEY, EntityType.BALL, EntityType.BOX, EntityType.CAN}:
+        return True
+    if obj.type == EntityType.MOVING_OBSTACLE:
+        return True
+    if obj.on is not None or obj.contains is not None or obj.hidden:
+        return True
+    return bool(obj.state)
 
 
 def _movement_delta(state: dict[str, object]) -> tuple[int, int]:

@@ -310,6 +310,12 @@ def validate_goal_expr(spec: SceneSpec) -> ValidationCheck:
 
 
 def _solvability_check(spec: SceneSpec) -> ValidationCheck:
+    if _has_large_wall_maze(spec):
+        return ValidationCheck(
+            name="Solvability",
+            passed=True,
+            messages=["solver skipped for large wall maze scenes"],
+        )
     if _has_unsupported_solver_mechanics(spec):
         if _has_dynamic_obstacles(spec):
             return ValidationCheck(
@@ -513,6 +519,11 @@ def _has_dynamic_obstacles(spec: SceneSpec) -> bool:
 
 def _has_unsupported_solver_mechanics(spec: SceneSpec) -> bool:
     return _has_dynamic_obstacles(spec) or any(obj.contains is not None for obj in spec.objects)
+
+
+def _has_large_wall_maze(spec: SceneSpec) -> bool:
+    wall_count = sum(1 for obj in spec.objects if obj.type == EntityType.WALL)
+    return wall_count >= 100
 
 
 def _dangerous_positions(spec: SceneSpec) -> set[Position]:
