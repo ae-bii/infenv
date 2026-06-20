@@ -36,3 +36,11 @@ def track(
         yield from tqdm(iterable, total=total, desc=desc)
         return
     yield from iterable
+
+
+def status(message: str, *, disable: bool | None = None) -> None:
+    """Emit a one-line status update when progress is enabled."""
+
+    if not progress_enabled(disable):
+        return
+    tqdm.write(message)

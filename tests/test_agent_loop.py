@@ -24,3 +24,27 @@ def test_agent_harness_runs_mock_end_to_end(tmp_path: Path) -> None:
     assert (tmp_path / "resolved_env_spec.json").exists()
     assert (tmp_path / "trace.json").exists()
     assert (tmp_path / "summary.md").exists()
+
+
+def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> None:
+    messages: list[str] = []
+
+    def fake_write(message: str, *args, **kwargs) -> None:
+        messages.append(message)
+
+    monkeypatch.setattr("infenv.progress.tqdm.write", fake_write)
+
+    config = AgentRunConfig(
+        prompt="make a door key task and navigate to the goal",
+        llm_provider="mock",
+        max_steps=20,
+        save_frames=False,
+        show_progress=True,
+    )
+
+    AgentHarness().run(config, save_dir=tmp_path)
+
+    assert any("planning prompt" in message for message in messages)
+    assert any("compiled task" in message for message in messages)
+    assert any("navigating" in message for message in messages)
+    assert any("finished agent run" in message for message in messages)

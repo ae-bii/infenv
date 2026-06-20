@@ -10,6 +10,7 @@ from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
+from infenv.progress import status
 from infenv.runner import PolicyRunner
 from infenv.runtime import MiniGridRuntime
 from infenv.specs import AgentRunConfig
@@ -24,7 +25,15 @@ class AgentHarness:
         planner_llm = make_llm_client(config.llm_provider, config.planner_model)
         planner = make_planner(config.llm_provider, planner_llm)
 
+        status(
+            f"planning prompt with {config.llm_provider}/{config.planner_model}",
+            disable=not config.show_progress,
+        )
         task = planner.plan(config.prompt, seed=config.seed)
+        status(
+            f"compiled task -> template={task.template}",
+            disable=not config.show_progress,
+        )
         resolved = compile_task(task)
 
         write_text(save_dir / "command.txt", config.prompt + "\n")
@@ -33,6 +42,10 @@ class AgentHarness:
 
         env = MiniGridRuntime(resolved, obs_mode=config.obs_mode)
         try:
+            status(
+                f"navigating {resolved.env_id} for up to {config.max_steps} steps",
+                disable=not config.show_progress,
+            )
             if config.llm_provider == "mock":
                 policy = MockNavigatorPolicy()
             else:
@@ -51,6 +64,10 @@ class AgentHarness:
         finally:
             env.close()
 
+        status(
+            f"finished agent run: steps={result['steps']} reward={result['total_reward']:.2f}",
+            disable=not config.show_progress,
+        )
         return {
             "task": task.model_dump(mode="json"),
             "resolved": resolved.model_dump(mode="json"),
