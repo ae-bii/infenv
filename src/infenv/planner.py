@@ -3,33 +3,73 @@
 from __future__ import annotations
 
 from infenv.llm import LLMClient
+from infenv.llm import StructuredOutputAttempt
 from infenv.llm import complete_structured_output
+from infenv.llm import planner_max_attempts
+from infenv.llm import _extract_colors
+from infenv.llm import _extract_command
+from infenv.llm import _extract_object_types
+from infenv.llm import _infer_task_shape
+from infenv.compiler import extract_requested_dimensions
 from infenv.specs import TaskSpec
 
 
 PLANNER_SYSTEM_PROMPT = """
-You are an environment-construction agent.
+You are a JSON-only compiler for an agent harness.
 
-Your job is to convert a user text command into TaskSpec JSON for a MiniGrid-backed environment
-harness.
+Convert the command into exactly one TaskSpec JSON object. The JSON object is consumed
+directly by software, so any prose, markdown, code fences, comments, Python, shell commands,
+or explanation is invalid.
 
-The environment must be playable in 2D.
+Hard output rules:
+- The first character of your response must be "{".
+- The last character of your response must be "}".
+- Return no text before or after the JSON object.
+- Do not describe how to create or run a MiniGrid environment.
+- Do not include sample layouts, scripts, installation instructions, or reasoning.
 
-Choose one template:
-empty, door_key, unlock, unlock_pickup, blocked_unlock_pickup, key_corridor,
+Supported template values:
+custom, empty, door_key, unlock, unlock_pickup, blocked_unlock_pickup, key_corridor,
 locked_room, four_rooms, multi_room, goto_object, goto_door, fetch, put_near,
 red_blue_door, lava_gap, crossing, dynamic_obstacles, memory, playground.
 
-You may set env_id directly if the user clearly requests a specific MiniGrid environment.
+Selection rules:
+- Use backend="minigrid".
+- Prefer stock MiniGrid templates.
+- Set env_id only when the user explicitly names a MiniGrid environment ID.
+- Set use_custom_layout=false unless no stock template can reasonably express the command.
+- Set requires_navigation=true unless the user only asks to generate a scene.
+- Preserve the user command as prompt and mission.
+- Use the supplied seed exactly.
+- If the command includes explicit dimensions like 9x9, preserve them in size/width/height.
+- If no stock MiniGrid env_id matches the requested dimensions, prefer a custom layout.
+""".strip()
 
-Prefer stock MiniGrid environments when possible.
-Set use_custom_layout=false unless no stock MiniGrid template can reasonably express the command.
 
-Set requires_navigation=true unless the user only asks to generate the scene.
-
-Return only JSON matching TaskSpec.
-Do not include markdown.
-Do not invent unsupported backend names.
+PLANNER_JSON_SKELETON = """
+Return a JSON object with this shape:
+{
+  "prompt": "<original command>",
+  "mission": "<original command or concise playable mission>",
+  "backend": "minigrid",
+  "template": "<one supported template>",
+  "env_id": null,
+  "seed": <integer seed>,
+  "difficulty": 1,
+  "size": null,
+  "width": null,
+  "height": null,
+  "num_rooms": null,
+  "num_objects": null,
+  "num_distractors": 0,
+  "num_obstacles": 0,
+  "colors": [],
+  "object_types": [],
+  "goal": {"kind": "freeform", "text": "<original command>"},
+  "requires_navigation": true,
+  "use_custom_layout": false,
+  "custom_layout_hint": null
+}
 """.strip()
 
 
@@ -45,9 +85,15 @@ class LLMEnvironmentPlanner:
             component="planner",
             expected_type="TaskSpec",
             system=PLANNER_SYSTEM_PROMPT,
-            prompt=f"seed={seed}\ncommand={prompt}",
+            prompt=_planner_user_prompt(prompt, seed=seed),
             schema=TaskSpec.model_json_schema(),
             validator=TaskSpec.model_validate,
+            max_attempts=planner_max_attempts(),
+            local_repair=lambda failure: _salvage_task_spec(
+                prompt=prompt,
+                seed=seed,
+                failure=failure,
+            ),
         )
         return _normalize_task(task, prompt=prompt, seed=seed)
 
@@ -64,9 +110,15 @@ class MockEnvironmentPlanner:
             component="planner",
             expected_type="TaskSpec",
             system=PLANNER_SYSTEM_PROMPT,
-            prompt=f"seed={seed}\ncommand={prompt}",
+            prompt=_planner_user_prompt(prompt, seed=seed),
             schema=TaskSpec.model_json_schema(),
             validator=TaskSpec.model_validate,
+            max_attempts=planner_max_attempts(),
+            local_repair=lambda failure: _salvage_task_spec(
+                prompt=prompt,
+                seed=seed,
+                failure=failure,
+            ),
         )
         return _normalize_task(task, prompt=prompt, seed=seed, force_mission=True)
 
@@ -87,4 +139,66 @@ def _normalize_task(
     force_mission: bool = False,
 ) -> TaskSpec:
     mission = prompt if force_mission or not task.mission else task.mission
-    return task.model_copy(update={"prompt": prompt, "mission": mission, "seed": seed})
+    requested_width, requested_height = extract_requested_dimensions(prompt)
+    updates: dict[str, int | str | None] = {
+        "prompt": prompt,
+        "mission": mission,
+        "seed": seed,
+    }
+    if requested_width is not None or requested_height is not None:
+        if requested_width is not None and requested_height is None:
+            requested_height = requested_width
+        if requested_height is not None and requested_width is None:
+            requested_width = requested_height
+        updates["width"] = requested_width
+        updates["height"] = requested_height
+        updates["size"] = requested_width if requested_width == requested_height else None
+    return task.model_copy(update=updates)
+
+
+def _planner_user_prompt(prompt: str, *, seed: int) -> str:
+    return (
+        f"seed={seed}\n"
+        f"command={prompt}\n\n"
+        "Compile this command into TaskSpec JSON only. "
+        "Do not answer conversationally.\n\n"
+        f"{PLANNER_JSON_SKELETON}"
+    )
+
+
+def _salvage_task_spec(
+    *,
+    prompt: str,
+    seed: int,
+    failure: StructuredOutputAttempt,
+) -> TaskSpec | None:
+    del failure
+    command = _extract_command(prompt)
+    template, size, env_id, difficulty = _infer_task_shape(command)
+    if template == "empty" and env_id is None:
+        return None
+    use_custom_layout = template == "custom"
+
+    task_payload = {
+        "prompt": command,
+        "mission": command,
+        "backend": "minigrid",
+        "template": template,
+        "env_id": env_id,
+        "seed": seed,
+        "difficulty": difficulty,
+        "size": size,
+        "width": None,
+        "height": None,
+        "num_rooms": None,
+        "num_objects": None,
+        "num_distractors": 0,
+        "num_obstacles": 0,
+        "colors": _extract_colors(command.lower()),
+        "object_types": _extract_object_types(command.lower()),
+        "goal": {"kind": "freeform", "text": command},
+        "requires_navigation": True,
+        "use_custom_layout": use_custom_layout,
+        "custom_layout_hint": command if use_custom_layout else None,
+    }
+    return TaskSpec.model_validate(task_payload)

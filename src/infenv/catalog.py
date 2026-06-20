@@ -15,6 +15,11 @@ class TemplateInfo:
 
 
 TEMPLATE_CATALOG: dict[str, TemplateInfo] = {
+    "custom": TemplateInfo(
+        "custom",
+        "Custom MiniGrid scene synthesized from a structured scene spec.",
+        (),
+    ),
     "empty": TemplateInfo(
         "empty",
         "Empty room with a goal.",
@@ -158,7 +163,34 @@ def list_env_ids() -> list[str]:
 def get_template(name: str) -> TemplateInfo:
     """Look up a template by name."""
 
-    normalized = name.strip().lower()
-    if normalized not in TEMPLATE_CATALOG:
+    canonical_name = normalize_template_name(name)
+    if canonical_name not in TEMPLATE_CATALOG:
         raise ValueError(f"unknown template: {name}")
-    return TEMPLATE_CATALOG[normalized]
+    return TEMPLATE_CATALOG[canonical_name]
+
+
+def normalize_template_name(name: str) -> str:
+    """Return the canonical catalog key for a template alias."""
+
+    normalized = _normalize_template_token(name)
+    if normalized in _NORMALIZED_TEMPLATE_INDEX:
+        return _NORMALIZED_TEMPLATE_INDEX[normalized]
+    raise ValueError(f"unknown template: {name}")
+
+
+def _normalize_template_token(value: str) -> str:
+    return "".join(ch.lower() for ch in value if ch.isalnum())
+
+
+def _build_normalized_template_index() -> dict[str, str]:
+    index: dict[str, str] = {}
+    for name, info in TEMPLATE_CATALOG.items():
+        index[_normalize_template_token(name)] = name
+        for env_id in info.env_ids:
+            index[_normalize_template_token(env_id)] = name
+            if env_id.lower().startswith("minigrid-"):
+                index[_normalize_template_token(env_id[len("MiniGrid-") :])] = name
+    return index
+
+
+_NORMALIZED_TEMPLATE_INDEX = _build_normalized_template_index()

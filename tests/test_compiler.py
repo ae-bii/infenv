@@ -29,3 +29,79 @@ def test_compile_task_uses_catalog_env_id() -> None:
 
     assert resolved.env_id == "MiniGrid-DoorKey-8x8-v0"
     assert resolved.task.template == "door_key"
+
+
+def test_compile_task_normalizes_template_aliases() -> None:
+    task = TaskSpec(
+        prompt="make a door key task",
+        mission="make a door key task",
+        template="DoorKey",
+        size=8,
+    )
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-DoorKey-8x8-v0"
+    assert resolved.task.template == "door_key"
+
+
+def test_compile_task_builds_custom_scene_for_obstructed_maze() -> None:
+    task = TaskSpec(
+        prompt="Make an obstructed maze",
+        mission="Make an obstructed maze",
+        template="custom",
+        use_custom_layout=True,
+        custom_layout_hint="Make an obstructed maze",
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.template == "custom"
+    assert resolved.scene is not None
+    assert any(obj["type"] == "goal" for obj in resolved.scene.model_dump()["objects"])
+
+
+def test_compile_task_builds_custom_locked_door_scene() -> None:
+    task = TaskSpec(
+        prompt="generate an environment with a maze and locked doors with keys",
+        mission="generate an environment with a maze and locked doors with keys",
+        template="custom",
+        use_custom_layout=True,
+        colors=["red"],
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.task.goal is not None
+    assert resolved.task.goal.kind == "sequence"
+    assert resolved.scene is not None
+    objects = resolved.scene.model_dump()["objects"]
+    assert any(obj["type"] == "key" and obj["color"] == "red" for obj in objects)
+    assert any(
+        obj["type"] == "door" and obj["color"] == "red" and obj["is_locked"] for obj in objects
+    )
+    assert any(obj["type"] == "goal" for obj in objects)
+
+
+def test_compile_task_respects_explicit_dimensions_for_door_key_prompt() -> None:
+    task = TaskSpec(
+        prompt="Create a 9x9 room with a door and key.",
+        mission="Create a 9x9 room with a door and key.",
+        template="door_key",
+        size=8,
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.template == "custom"
+    assert resolved.task.width == 9
+    assert resolved.task.height == 9
+    assert resolved.scene is not None
+    assert resolved.scene.width == 9
+    assert resolved.scene.height == 9
+    objects = resolved.scene.model_dump()["objects"]
+    assert any(obj["type"] == "key" for obj in objects)
+    assert any(obj["type"] == "door" and obj["is_locked"] for obj in objects)
+    assert any(obj["type"] == "goal" for obj in objects)

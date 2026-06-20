@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic import field_validator
 
+from infenv.catalog import normalize_template_name
 from infenv.llm import default_navigator_model
 from infenv.llm import default_planner_model
 
@@ -39,6 +41,32 @@ class GoalSpec(BaseModel):
 GoalSpec.model_rebuild()
 
 
+class SceneObjectSpec(BaseModel):
+    """One object placement inside a custom MiniGrid scene."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["wall", "goal", "lava", "key", "door", "ball", "box"]
+    x: int
+    y: int
+    color: str | None = None
+    is_locked: bool = False
+    is_open: bool = False
+
+
+class CustomSceneSpec(BaseModel):
+    """Concrete scene description for a custom MiniGrid environment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    width: int
+    height: int
+    agent_pos: tuple[int, int] = (1, 1)
+    agent_dir: int = 0
+    max_steps: int | None = None
+    objects: list[SceneObjectSpec] = Field(default_factory=list)
+
+
 class TaskSpec(BaseModel):
     """LLM-produced semantic task plan."""
 
@@ -64,6 +92,12 @@ class TaskSpec(BaseModel):
     requires_navigation: bool = True
     use_custom_layout: bool = False
     custom_layout_hint: str | None = None
+    scene: CustomSceneSpec | None = None
+
+    @field_validator("template")
+    @classmethod
+    def _normalize_template(cls, value: str) -> str:
+        return normalize_template_name(value)
 
 
 class ResolvedEnvSpec(BaseModel):
@@ -79,6 +113,7 @@ class ResolvedEnvSpec(BaseModel):
     seed: int
     render_mode: str = "rgb_array"
     task: TaskSpec
+    scene: CustomSceneSpec | None = None
 
 
 class AgentRunConfig(BaseModel):

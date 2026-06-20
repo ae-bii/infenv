@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from infenv.runtime import MiniGridRuntime
-from infenv.specs import ResolvedEnvSpec, TaskSpec
+from infenv.compiler import compile_task
+from infenv.specs import CustomSceneSpec, ResolvedEnvSpec, SceneObjectSpec, TaskSpec
 
 
 def test_minigrid_runtime_reset_step_and_render() -> None:
@@ -27,6 +28,11 @@ def test_minigrid_runtime_reset_step_and_render() -> None:
         assert info["template"] == "empty"
         assert info["task"]["template"] == "empty"
         assert info["inventory"] == []
+        assert isinstance(info["env_mission"], str)
+        assert info["grid_width"] == 8
+        assert info["grid_height"] == 8
+        assert isinstance(info["grid_cells"], list)
+        assert isinstance(info["grid_objects"], list)
         assert obs is not None
 
         step_obs, reward, terminated, truncated, step_info = env.step("forward")
@@ -38,5 +44,68 @@ def test_minigrid_runtime_reset_step_and_render() -> None:
 
         frame = env.render()
         assert frame is not None
+    finally:
+        env.close()
+
+
+def test_minigrid_runtime_supports_custom_scene_specs() -> None:
+    task = TaskSpec(
+        prompt="Make an obstructed maze",
+        mission="Make an obstructed maze",
+        template="custom",
+        use_custom_layout=True,
+    )
+    scene = CustomSceneSpec(
+        width=7,
+        height=7,
+        agent_pos=(1, 1),
+        objects=[
+            SceneObjectSpec(type="goal", x=5, y=5),
+            SceneObjectSpec(type="wall", x=3, y=2),
+            SceneObjectSpec(type="wall", x=3, y=3),
+            SceneObjectSpec(type="wall", x=3, y=4),
+        ],
+    )
+    spec = ResolvedEnvSpec(
+        env_id="MiniGrid-Custom-v0",
+        kwargs={},
+        template="custom",
+        mission="Make an obstructed maze",
+        seed=0,
+        task=task,
+        scene=scene,
+    )
+    env = MiniGridRuntime(spec, obs_mode="text")
+
+    try:
+        _, info = env.reset()
+        assert info["env_id"] == "MiniGrid-Custom-v0"
+        assert info["template"] == "custom"
+        assert info["grid_width"] == 7
+        assert any(obj["type"] == "goal" for obj in info["grid_objects"])
+    finally:
+        env.close()
+
+
+def test_minigrid_runtime_exposes_custom_locked_door_goal_metadata() -> None:
+    task = TaskSpec(
+        prompt="generate an environment with a maze and locked doors with keys",
+        mission="generate an environment with a maze and locked doors with keys",
+        template="custom",
+        use_custom_layout=True,
+        colors=["red"],
+    )
+    spec = compile_task(task)
+    env = MiniGridRuntime(spec, obs_mode="text")
+
+    try:
+        _, info = env.reset()
+        objects = info["grid_objects"]
+        assert info["task"]["goal"]["kind"] == "sequence"
+        assert any(obj["type"] == "key" and obj["color"] == "red" for obj in objects)
+        assert any(
+            obj["type"] == "door" and obj["color"] == "red" and obj["is_locked"] for obj in objects
+        )
+        assert any(obj["type"] == "goal" for obj in objects)
     finally:
         env.close()
