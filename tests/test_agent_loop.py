@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from infenv.agent_loop import AgentHarness
 from infenv.llm import MockLLMClient
+from infenv.llm import StructuredOutputError
 from infenv.specs import AgentRunConfig
 
 
@@ -34,7 +37,9 @@ def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> N
         messages.append(message)
 
     monkeypatch.setattr("infenv.progress.tqdm.write", fake_write)
-    monkeypatch.setattr("infenv.agent_loop.make_llm_client", lambda *args, **kwargs: MockLLMClient())
+    monkeypatch.setattr(
+        "infenv.agent_loop.make_llm_client", lambda *args, **kwargs: MockLLMClient()
+    )
 
     config = AgentRunConfig(
         prompt="make a door key task and navigate to the goal",
@@ -55,3 +60,45 @@ def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> N
     assert any("compiled task" in message for message in messages)
     assert any("navigating" in message for message in messages)
     assert any("finished agent run" in message for message in messages)
+
+
+class FailingLLM:
+    def complete_json_raw(self, *, system: str, prompt: str, schema: dict[str, object]) -> str:
+        del system, prompt, schema
+        return "not json"
+
+    def complete_json(
+        self, *, system: str, prompt: str, schema: dict[str, object]
+    ) -> dict[str, object]:
+        del system, prompt, schema
+        raise AssertionError("complete_json should not be called directly")
+
+    def complete_text(self, *, system: str, prompt: str) -> str:
+        del system, prompt
+        return "still not json"
+
+
+def test_agent_harness_writes_planner_failure_artifacts(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "infenv.agent_loop.make_llm_client",
+        lambda *args, **kwargs: FailingLLM(),
+    )
+
+    config = AgentRunConfig(
+        prompt="make a door key task and navigate to the goal",
+        llm_provider="openai",
+        planner_model="deepseek-v4-flash",
+        max_steps=20,
+        save_frames=False,
+        show_progress=False,
+    )
+
+    with pytest.raises(StructuredOutputError):
+        AgentHarness().run(config, save_dir=tmp_path)
+
+    assert (tmp_path / "command.txt").exists()
+    assert (tmp_path / "planner_error.txt").exists()
+    assert (tmp_path / "planner_error.json").exists()
+    assert (tmp_path / "planner_raw_response.txt").exists()
+    assert not (tmp_path / "task_spec.json").exists()
+    assert not (tmp_path / "trace.json").exists()

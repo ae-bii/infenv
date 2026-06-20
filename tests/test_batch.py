@@ -10,9 +10,9 @@ from infenv.cli import main
 def test_run_batch_writes_aggregate_outputs(tmp_path: Path) -> None:
     prompts_path = tmp_path / "prompts.yaml"
     prompts_path.write_text(
-        '\n'.join(
+        "\n".join(
             [
-                '- name: door_key',
+                "- name: door_key",
                 '  prompt: "Create a locked room with a red key, a red door, and a goal behind the door. Navigate to the goal."',
                 "",
             ]
@@ -41,9 +41,9 @@ def test_run_batch_writes_aggregate_outputs(tmp_path: Path) -> None:
 def test_batch_cli_prints_summary(tmp_path: Path, capsys) -> None:
     prompts_path = tmp_path / "prompts.yaml"
     prompts_path.write_text(
-        '\n'.join(
+        "\n".join(
             [
-                '- name: door_key',
+                "- name: door_key",
                 '  prompt: "Create a locked room with a red key, a red door, and a goal behind the door. Navigate to the goal."',
                 "",
             ]
