@@ -26,7 +26,8 @@ class AgentHarness:
         planner = make_planner(config.llm_provider, planner_llm)
 
         status(
-            f"planning prompt with {config.llm_provider}/{config.planner_model}",
+            f"planning prompt with model={config.planner_model} via "
+            f"{_client_label(config.llm_provider)}",
             disable=not config.show_progress,
         )
         task = planner.plan(config.prompt, seed=config.seed)
@@ -73,3 +74,9 @@ class AgentHarness:
             "resolved": resolved.model_dump(mode="json"),
             "run": result,
         }
+
+
+def _client_label(provider: str) -> str:
+    if provider == "mock":
+        return "mock client"
+    return "OpenAI-compatible client"

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from infenv.agent_loop import AgentHarness
+from infenv.llm import MockLLMClient
 from infenv.specs import AgentRunConfig
 
 
@@ -33,10 +34,13 @@ def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> N
         messages.append(message)
 
     monkeypatch.setattr("infenv.progress.tqdm.write", fake_write)
+    monkeypatch.setattr("infenv.agent_loop.make_llm_client", lambda *args, **kwargs: MockLLMClient())
 
     config = AgentRunConfig(
         prompt="make a door key task and navigate to the goal",
-        llm_provider="mock",
+        llm_provider="openai",
+        planner_model="deepseek-v4-flash",
+        navigator_model="deepseek-v4-flash",
         max_steps=20,
         save_frames=False,
         show_progress=True,
@@ -44,7 +48,10 @@ def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> N
 
     AgentHarness().run(config, save_dir=tmp_path)
 
-    assert any("planning prompt" in message for message in messages)
+    assert any(
+        "planning prompt with model=deepseek-v4-flash via OpenAI-compatible client" in message
+        for message in messages
+    )
     assert any("compiled task" in message for message in messages)
     assert any("navigating" in message for message in messages)
     assert any("finished agent run" in message for message in messages)
