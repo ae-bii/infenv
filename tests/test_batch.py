@@ -3,24 +3,53 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from infenv.batch import run_batch
 from infenv.cli import main
 
 
-def test_batch_cli_writes_outputs_and_prints_summary(tmp_path: Path, capsys) -> None:
+def test_run_batch_writes_aggregate_outputs(tmp_path: Path) -> None:
     prompts_path = tmp_path / "prompts.yaml"
     prompts_path.write_text(
-        "\n".join(
+        '\n'.join(
             [
-                "- name: key_can",
-                '  prompt: "make a two-room warehouse with a red locked door, a red key in the first room, and a can on a table in the second room. Goal: pick up the can."',
-                "- name: maze_goal",
-                '  prompt: "generate a maze with a blue key, a locked blue door, and a goal tile behind the door."',
+                '- name: door_key',
+                '  prompt: "Create a locked room with a red key, a red door, and a goal behind the door. Navigate to the goal."',
                 "",
             ]
         ),
         encoding="utf-8",
     )
-    save_dir = tmp_path / "batch_output"
+
+    result = run_batch(
+        prompts_path,
+        [0],
+        save_dir=tmp_path / "batch",
+        policy_name="llm",
+        llm_provider="mock",
+        save_frames=False,
+        no_progress=True,
+    )
+
+    assert result.metrics.num_prompts == 1
+    assert result.metrics.num_runs == 1
+    assert result.metrics.parse_success_rate == 1.0
+    assert (tmp_path / "batch" / "results.json").exists()
+    assert (tmp_path / "batch" / "summary.md").exists()
+    assert (tmp_path / "batch" / "runs" / "door_key_seed_0" / "trace.json").exists()
+
+
+def test_batch_cli_prints_summary(tmp_path: Path, capsys) -> None:
+    prompts_path = tmp_path / "prompts.yaml"
+    prompts_path.write_text(
+        '\n'.join(
+            [
+                '- name: door_key',
+                '  prompt: "Create a locked room with a red key, a red door, and a goal behind the door. Navigate to the goal."',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
 
     exit_code = main(
         [
@@ -29,80 +58,18 @@ def test_batch_cli_writes_outputs_and_prints_summary(tmp_path: Path, capsys) -> 
             str(prompts_path),
             "--seeds",
             "0",
-            "1",
             "--save-dir",
-            str(save_dir),
+            str(tmp_path / "batch_cli"),
+            "--llm-provider",
+            "mock",
+            "--policy",
+            "llm",
+            "--no-progress",
         ]
     )
-
     output = capsys.readouterr().out
-    results_path = save_dir / "results.json"
-    summary_path = save_dir / "summary.md"
 
     assert exit_code == 0
     assert "Batch summary" in output
-    assert "num_prompts" in output
-    assert results_path.exists()
-    assert summary_path.exists()
-    assert (save_dir / "screenshots" / "key_can_seed0.png").exists()
-    assert (save_dir / "specs" / "key_can_seed0.json").exists()
-    assert (save_dir / "traces" / "key_can_seed0.json").exists()
-
-    payload = json.loads(results_path.read_text(encoding="utf-8"))
-    assert payload["metrics"]["num_prompts"] == 2
-    assert payload["metrics"]["num_worlds"] == 4
-    assert payload["metrics"]["generation_success_rate"] == 1.0
-
-
-def test_batch_cli_runs_policy_and_writes_policy_outputs(tmp_path: Path, capsys) -> None:
-    prompts_path = tmp_path / "prompts.yaml"
-    prompts_path.write_text(
-        "\n".join(
-            [
-                "- name: key_can",
-                '  prompt: "make a two-room warehouse with a red locked door, a red key in the first room, and a can on a table in the second room. Goal: pick up the can."',
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    save_dir = tmp_path / "batch_policy_output"
-
-    exit_code = main(
-        [
-            "batch",
-            "--prompts",
-            str(prompts_path),
-            "--seeds",
-            "0",
-            "--policy",
-            "scripted",
-            "--obs-mode",
-            "symbolic",
-            "--reward-mode",
-            "sparse",
-            "--save-frames",
-            "--save-dir",
-            str(save_dir),
-        ]
-    )
-
-    output = capsys.readouterr().out
-    results_path = save_dir / "results.json"
-    summary_path = save_dir / "summary.md"
-    payload = json.loads(results_path.read_text(encoding="utf-8"))
-
-    assert exit_code == 0
-    assert "policy_success_rate" in output
-    assert results_path.exists()
-    assert summary_path.exists()
-    assert payload["policy_name"] == "scripted"
-    assert payload["metrics"]["policy_success_rate"] == 1.0
-    assert payload["metrics"]["average_steps_to_success"] > 0
-    assert (save_dir / "scenes" / "key_can_seed0.json").exists()
-    assert (save_dir / "screenshots" / "key_can_seed0.png").exists()
-    assert (save_dir / "specs" / "key_can_seed0.json").exists()
-    assert (save_dir / "traces" / "key_can_seed0.json").exists()
-    assert (save_dir / "traces" / "key_can_seed0_policy.json").exists()
-    assert (save_dir / "validator_reports" / "key_can_seed0.json").exists()
-    assert any((save_dir / "frames" / "key_can_seed0").glob("*.png"))
+    payload = json.loads((tmp_path / "batch_cli" / "results.json").read_text(encoding="utf-8"))
+    assert payload["metrics"]["num_runs"] == 1

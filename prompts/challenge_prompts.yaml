@@ -1,0 +1,20 @@
+- name: door_key
+  prompt: "Create a locked room with a red key, a red door, and a goal behind the door. Navigate to the goal."
+
+- name: lava_gap
+  prompt: "Create a lava gap environment where the agent must cross safely and reach the goal."
+
+- name: dynamic_obstacles
+  prompt: "Create a room with moving obstacles. Navigate to the goal while avoiding them."
+
+- name: fetch
+  prompt: "Create a room with several objects. Pick up the target object."
+
+- name: put_near
+  prompt: "Create a task where the agent must put one object near another object."
+
+- name: memory
+  prompt: "Create a memory task where the agent must remember the cue and choose the matching target."
+
+- name: four_rooms
+  prompt: "Create a four rooms environment and navigate to the goal."
