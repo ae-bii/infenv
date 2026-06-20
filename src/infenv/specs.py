@@ -6,6 +6,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from infenv.llm import default_navigator_model
+from infenv.llm import default_planner_model
+
 
 class GoalSpec(BaseModel):
     """Semantic goal description produced by the planner."""
@@ -85,8 +88,8 @@ class AgentRunConfig(BaseModel):
 
     prompt: str
     seed: int = 0
-    planner_model: str = "gpt-5.5"
-    navigator_model: str = "gpt-5.5"
+    planner_model: str = Field(default_factory=default_planner_model)
+    navigator_model: str = Field(default_factory=default_navigator_model)
     llm_provider: Literal["openai", "mock"] = "openai"
     max_steps: int = 200
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text"

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -17,6 +16,8 @@ from infenv.artifacts import save_frame, write_json, write_text
 from infenv.batch import render_summary_table, run_batch
 from infenv.catalog import TEMPLATE_CATALOG, get_template, list_env_ids, list_templates
 from infenv.compiler import compile_task
+from infenv.llm import default_navigator_model
+from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.policy_factory import make_policy
@@ -35,8 +36,8 @@ def agent(
     save_dir: Path,
     seed: int = 0,
     llm_provider: Literal["openai", "mock"] = "openai",
-    planner_model: str = os.environ.get("INFENV_PLANNER_MODEL", "gpt-5.5"),
-    navigator_model: str = os.environ.get("INFENV_NAVIGATOR_MODEL", "gpt-5.5"),
+    planner_model: str | None = None,
+    navigator_model: str | None = None,
     max_steps: int = 200,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     save_frames: bool = True,
@@ -44,6 +45,8 @@ def agent(
 ) -> int:
     """Run the full planner -> env -> navigator harness."""
 
+    planner_model = planner_model or default_planner_model()
+    navigator_model = navigator_model or default_navigator_model()
     config = AgentRunConfig(
         prompt=prompt,
         seed=seed,
@@ -68,7 +71,7 @@ def parse(
     prompt: str,
     seed: int = 0,
     llm_provider: Literal["openai", "mock"] = "openai",
-    planner_model: str = os.environ.get("INFENV_PLANNER_MODEL", "gpt-5.5"),
+    planner_model: str | None = None,
     json_output: bool = False,
 ) -> int:
     """Plan a text command into a TaskSpec."""
@@ -87,7 +90,7 @@ def compile_command(
     prompt: str,
     seed: int = 0,
     llm_provider: Literal["openai", "mock"] = "openai",
-    planner_model: str = os.environ.get("INFENV_PLANNER_MODEL", "gpt-5.5"),
+    planner_model: str | None = None,
     json_output: bool = False,
 ) -> int:
     """Compile a text command into a concrete MiniGrid env spec."""
@@ -108,11 +111,12 @@ def generate(
     save_dir: Path,
     seed: int = 0,
     llm_provider: Literal["openai", "mock"] = "openai",
-    planner_model: str = os.environ.get("INFENV_PLANNER_MODEL", "gpt-5.5"),
+    planner_model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
 ) -> int:
     """Generate environment artifacts without running navigation."""
 
+    planner_model = planner_model or default_planner_model()
     save_dir.mkdir(parents=True, exist_ok=True)
     llm = make_llm_client(llm_provider, planner_model)
     planner = make_planner(llm_provider, llm)
@@ -144,7 +148,7 @@ def run(
     resolved_env_spec: Path | None = None,
     policy: Literal["llm", "mock", "random", "keyboard", "vision_stub", "replay"] = "random",
     llm_provider: Literal["openai", "mock"] = "openai",
-    model: str = os.environ.get("INFENV_NAVIGATOR_MODEL", "gpt-5.5"),
+    model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     max_steps: int = 200,
     trace: Path | None = None,
@@ -153,6 +157,7 @@ def run(
 ) -> int:
     """Run a policy against an existing MiniGrid environment spec."""
 
+    model = model or default_navigator_model()
     resolved = _load_resolved_env_spec(resolved_env_spec, env_id=env_id)
     save_dir.mkdir(parents=True, exist_ok=True)
     write_text(
@@ -243,7 +248,7 @@ def batch(
     save_dir: Path,
     policy: Literal["llm", "mock", "random", "keyboard", "vision_stub", "replay"] = "llm",
     llm_provider: Literal["openai", "mock"] = "openai",
-    model: str = os.environ.get("INFENV_PLANNER_MODEL", "gpt-5.5"),
+    model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     max_steps: int = 200,
     save_frames: bool = False,
@@ -251,6 +256,7 @@ def batch(
 ) -> int:
     """Run a batch of prompt/seed combinations."""
 
+    model = model or default_planner_model()
     result = run_batch(
         prompts,
         seeds,
@@ -330,8 +336,9 @@ def _plan_task(
     *,
     seed: int,
     llm_provider: str,
-    planner_model: str,
+    planner_model: str | None,
 ) -> TaskSpec:
+    planner_model = planner_model or default_planner_model()
     llm = make_llm_client(llm_provider, planner_model)
     planner = make_planner(llm_provider, llm)
     return planner.plan(prompt, seed=seed)

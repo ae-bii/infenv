@@ -17,6 +17,7 @@ from infenv.actions import VALID_ACTION_NAMES
 from infenv.agent_loop import AgentHarness
 from infenv.artifacts import write_json, write_text
 from infenv.compiler import compile_task
+from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.policy_factory import make_policy
@@ -107,12 +108,13 @@ def run_batch(
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     max_steps: int = 200,
     llm_provider: Literal["openai", "mock"] = "openai",
-    model: str = "gpt-5.5",
+    model: str | None = None,
     save_frames: bool = False,
     no_progress: bool = False,
 ) -> BatchResult:
     """Run batch evaluation across prompt cases and seeds."""
 
+    model = model or default_planner_model()
     prompt_cases = _load_prompt_cases(prompts_path)
     output_dir = _make_output_dir(save_dir)
     runs_dir = output_dir / "runs"

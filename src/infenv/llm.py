@@ -42,6 +42,8 @@ def _load_dotenv_once() -> None:
         seen.add(path)
         for raw_line in path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
+            if line.startswith("export "):
+                line = line[len("export ") :].strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
@@ -175,6 +177,27 @@ def make_llm_client(provider: str, model: str) -> LLMClient:
     if provider == "openai":
         return OpenAIClient(model=model)
     raise ValueError(f"unknown llm provider: {provider}")
+
+
+def default_llm_model() -> str:
+    """Return the shared model default from the environment."""
+
+    _load_dotenv_once()
+    return os.environ.get("INFENV_LLM_MODEL") or "gpt-5.5"
+
+
+def default_planner_model() -> str:
+    """Return the planner model default from the environment."""
+
+    _load_dotenv_once()
+    return os.environ.get("INFENV_PLANNER_MODEL") or default_llm_model()
+
+
+def default_navigator_model() -> str:
+    """Return the navigator model default from the environment."""
+
+    _load_dotenv_once()
+    return os.environ.get("INFENV_NAVIGATOR_MODEL") or default_llm_model()
 
 
 def _extract_command(prompt: str) -> str:

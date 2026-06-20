@@ -8,6 +8,7 @@ from pathlib import Path
 from infenv.agent_loop import AgentHarness
 from infenv.artifacts import write_json, write_text
 from infenv.catalog import TEMPLATE_CATALOG
+from infenv.llm import default_planner_model
 from infenv.policy_factory import make_policy
 from infenv.progress import track
 from infenv.runner import PolicyRunner
@@ -29,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--llm-provider", choices=["openai", "mock"], default="mock")
     parser.add_argument(
         "--model",
-        default="gpt-5.5",
+        default=default_planner_model(),
         help="Planner/navigator model name for LLM-backed runs.",
     )
     parser.add_argument("--save-dir", type=Path, default=Path("outputs/reviewer_demo"))
@@ -66,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             run_summary = _run_direct_env_demo(
                 name=name,
                 env_id=env_id or DIRECT_ENV_ID,
+                model=args.model,
                 output_dir=args.save_dir / name,
                 no_progress=args.no_progress,
             )
@@ -113,6 +115,7 @@ def _run_direct_env_demo(
     *,
     name: str,
     env_id: str,
+    model: str,
     output_dir: Path,
     no_progress: bool,
 ) -> dict[str, object]:
@@ -139,7 +142,7 @@ def _run_direct_env_demo(
     try:
         runner = PolicyRunner(
             env,
-            make_policy("mock", env=env, llm_provider="mock", model="gpt-5.5"),
+            make_policy("mock", env=env, llm_provider="mock", model=model),
             max_steps=20,
             save_dir=output_dir,
             save_frames=True,
