@@ -13,6 +13,7 @@ dependencies = [
     "pyyaml",
     "rich",
     "pillow",
+    "textual",
     "tqdm",
 ]
 
@@ -59,6 +60,7 @@ python_files = [
     "test_artifacts.py",
     "test_cli.py",
     "test_batch.py",
+    "test_command_parser.py",
     "test_reviewer_demo.py",
     "test_validate_agent.py",
     "test_policies.py",

@@ -57,6 +57,7 @@ class BatchRunResult(BaseModel):
     artifact_success: bool
     env_id: str | None = None
     template: str | None = None
+    failure_stage: str | None = None
     run_dir: str
     trace_path: str
     summary_path: str
@@ -80,6 +81,7 @@ class BatchMetrics(BaseModel):
     avg_steps: float
     avg_reward: float
     artifact_success_rate: float
+    failure_stages: dict[str, int] = Field(default_factory=dict)
     failure_reasons: dict[str, int] = Field(default_factory=dict)
 
 
@@ -161,6 +163,20 @@ def run_batch(
     return result
 
 
+def prompt_suite_path(name: str) -> Path:
+    """Resolve a built-in prompt suite by name."""
+
+    normalized = name.strip().lower()
+    suites = {
+        "challenge": Path("prompts/challenge_prompts.yaml"),
+        "planner-smoke": Path("prompts/challenge_prompts.yaml"),
+        "broad-natural": Path("prompts/broad_natural_prompts.yaml"),
+    }
+    if normalized not in suites:
+        raise ValueError(f"unknown prompt suite: {name}")
+    return suites[normalized]
+
+
 def render_summary_table(result: BatchResult) -> str:
     """Render a compact text summary suitable for stdout."""
 
@@ -192,6 +208,10 @@ def render_summary_table(result: BatchResult) -> str:
         lines.append("failure_reasons".ljust(width) + " |")
         for reason, count in sorted(result.metrics.failure_reasons.items()):
             lines.append(f"{'':{width}} | {reason}: {count}")
+    if result.metrics.failure_stages:
+        lines.append("failure_stages".ljust(width) + " |")
+        for stage, count in sorted(result.metrics.failure_stages.items()):
+            lines.append(f"{'':{width}} | {stage}: {count}")
     return "\n".join(lines)
 
 
@@ -254,7 +274,9 @@ def _evaluate_run(
             compile_success = True
             env_reset_success = True
         except Exception as exc:
-            return BatchRunResult(
+            failure_stage = _detect_failure_stage(run_dir)
+            failure_reason = str(exc)
+            run_result = BatchRunResult(
                 name=prompt_case.name,
                 prompt=prompt_case.prompt,
                 seed=seed,
@@ -269,15 +291,20 @@ def _evaluate_run(
                 steps=0,
                 total_reward=0.0,
                 artifact_success=False,
+                env_id=None,
+                template=None,
+                failure_stage=failure_stage,
                 run_dir=str(run_dir),
                 trace_path=str(run_dir / "trace.json"),
                 summary_path=str(run_dir / "summary.md"),
                 preview_path=str(run_dir / "preview.png"),
-                failure_reason=str(exc),
+                failure_reason=failure_reason,
             )
+            _write_case_artifacts(run_dir, run_result)
+            return run_result
     else:
         try:
-            planner_llm = make_llm_client(llm_provider, model)
+            planner_llm = make_llm_client(llm_provider, model, role="planner")
             planner = make_planner(llm_provider, planner_llm)
             task = planner.plan(prompt_case.prompt, seed=seed)
             parse_success = True
@@ -308,7 +335,7 @@ def _evaluate_run(
             finally:
                 env.close()
         except Exception as exc:
-            return BatchRunResult(
+            run_result = BatchRunResult(
                 name=prompt_case.name,
                 prompt=prompt_case.prompt,
                 seed=seed,
@@ -323,12 +350,15 @@ def _evaluate_run(
                 steps=0,
                 total_reward=0.0,
                 artifact_success=False,
+                failure_stage=_detect_failure_stage(run_dir),
                 run_dir=str(run_dir),
                 trace_path=str(run_dir / "trace.json"),
                 summary_path=str(run_dir / "summary.md"),
                 preview_path=str(run_dir / "preview.png"),
                 failure_reason=str(exc),
             )
+            _write_case_artifacts(run_dir, run_result)
+            return run_result
 
     trace = list(run_result["trace"])
     action_valid = all(entry["action"] in VALID_ACTION_NAMES for entry in trace)
@@ -345,7 +375,8 @@ def _evaluate_run(
     )
 
     preview_path = run_dir / "preview.png"
-    return BatchRunResult(
+    failure_reason = run_result["final_info"].get("failure_reason")
+    run_result = BatchRunResult(
         name=prompt_case.name,
         prompt=prompt_case.prompt,
         seed=seed,
@@ -362,15 +393,25 @@ def _evaluate_run(
         artifact_success=artifact_success,
         env_id=run_result.get("env_id"),
         template=run_result.get("template"),
+        failure_stage=(
+            _detect_failure_stage(run_dir) if (failure_reason or run_result.get("error")) else None
+        ),
         run_dir=str(run_dir),
         trace_path=str(run_dir / "trace.json"),
         summary_path=str(run_dir / "summary.md"),
         preview_path=str(preview_path) if preview_path.exists() else None,
-        failure_reason=run_result["final_info"].get("failure_reason"),
+        failure_reason=failure_reason,
     )
+    _write_case_artifacts(run_dir, run_result)
+    return run_result
 
 
 def _compute_metrics(prompt_cases: list[PromptCase], runs: list[BatchRunResult]) -> BatchMetrics:
+    failure_stages = Counter(
+        run.failure_stage
+        for run in runs
+        if run.failure_stage is not None and run.failure_stage != ""
+    )
     failure_reasons = Counter(
         run.failure_reason
         for run in runs
@@ -388,6 +429,7 @@ def _compute_metrics(prompt_cases: list[PromptCase], runs: list[BatchRunResult])
         avg_steps=fmean([run.steps for run in runs]) if runs else 0.0,
         avg_reward=fmean([run.total_reward for run in runs]) if runs else 0.0,
         artifact_success_rate=_rate(run.artifact_success for run in runs),
+        failure_stages=dict(sorted(failure_stages.items())),
         failure_reasons=dict(sorted(failure_reasons.items())),
     )
 
@@ -405,6 +447,11 @@ def _summary_markdown(result: BatchResult) -> str:
     lines.append(f"- avg_steps: {result.metrics.avg_steps:.2f}")
     lines.append(f"- avg_reward: {result.metrics.avg_reward:.2f}")
     lines.append(f"- artifact_success_rate: {result.metrics.artifact_success_rate:.2%}")
+    if result.metrics.failure_stages:
+        lines.append("")
+        lines.append("## Failure Stages")
+        for stage, count in sorted(result.metrics.failure_stages.items()):
+            lines.append(f"- {stage}: {count}")
     if result.metrics.failure_reasons:
         lines.append("")
         lines.append("## Failure Reasons")
@@ -424,3 +471,35 @@ def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.strip().lower())
     slug = slug.strip("_")
     return slug or "run"
+
+
+def _detect_failure_stage(run_dir: Path) -> str:
+    if (run_dir / "planner_error.json").exists():
+        return "planner"
+    if (run_dir / "navigator_error.json").exists():
+        return "navigator"
+    if (run_dir / "resolved_env_spec.json").exists() and not (run_dir / "trace.json").exists():
+        return "compiler"
+    return "unknown"
+
+
+def _write_case_artifacts(run_dir: Path, result: BatchRunResult) -> None:
+    write_json(run_dir / "case_result.json", result)
+    lines = [
+        f"# Case Summary",
+        "",
+        f"- name: {result.name}",
+        f"- prompt: {result.prompt}",
+        f"- seed: {result.seed}",
+        f"- policy: {result.policy}",
+        f"- success: {result.success}",
+        f"- template: {result.template}",
+        f"- env_id: {result.env_id}",
+        f"- failure_stage: {result.failure_stage or ''}",
+        f"- failure_reason: {result.failure_reason or ''}",
+        f"- run_dir: {result.run_dir}",
+        f"- trace_path: {result.trace_path}",
+        f"- summary_path: {result.summary_path}",
+        "",
+    ]
+    write_text(run_dir / "case_summary.md", "\n".join(lines))

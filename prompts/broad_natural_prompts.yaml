@@ -1,0 +1,35 @@
+- name: obstructed_maze
+  prompt: "Make an obstructed maze."
+
+- name: blocked_path
+  prompt: "Create a blocked path with obstacles and make the agent reach the goal."
+
+- name: moving_hazards
+  prompt: "Build a maze with moving hazards and navigate to the goal."
+
+- name: door_key_natural
+  prompt: "Create a locked room with a key and a door blocking the goal. Navigate to the goal."
+
+- name: fetch_requested_item
+  prompt: "Create a room with several objects. The agent should pick up the requested item."
+
+- name: fetch_target_object
+  prompt: "Create a room with multiple objects and make the agent pick up the target object."
+
+- name: goto_object_natural
+  prompt: "Create a scene where the agent must move to the object."
+
+- name: goto_door_natural
+  prompt: "Create a scene where the agent must approach the door."
+
+- name: put_near_natural
+  prompt: "Create a task where the agent should put one item near another."
+
+- name: dynamic_obstacles_natural
+  prompt: "Create a room with moving obstacles. Navigate to the goal while avoiding them."
+
+- name: memory_natural
+  prompt: "Create a memory challenge where the agent must remember a cue and choose the matching target."
+
+- name: four_rooms_natural
+  prompt: "Create a four-room layout and make the agent navigate to the goal."

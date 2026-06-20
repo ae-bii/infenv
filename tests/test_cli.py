@@ -11,7 +11,7 @@ def test_cli_parse_compile_and_generate(tmp_path: Path, capsys) -> None:
         [
             "parse",
             "--prompt",
-            "make a door key task and navigate to the goal",
+            "/generate make a door key task and navigate to the goal",
             "--llm-provider",
             "mock",
             "--json-output",
@@ -19,7 +19,8 @@ def test_cli_parse_compile_and_generate(tmp_path: Path, capsys) -> None:
     )
     parse_payload = json.loads(capsys.readouterr().out)
     assert parse_exit == 0
-    assert parse_payload["template"] == "door_key"
+    assert parse_payload["action"] == "generate_environment"
+    assert parse_payload["prompt"] == "make a door key task and navigate to the goal"
 
     compile_exit = main(
         [
@@ -40,7 +41,7 @@ def test_cli_parse_compile_and_generate(tmp_path: Path, capsys) -> None:
         [
             "generate",
             "--prompt",
-            "make a door key task and navigate to the goal",
+            "/generate make a door key task and navigate to the goal",
             "--llm-provider",
             "mock",
             "--save-dir",
@@ -54,6 +55,25 @@ def test_cli_parse_compile_and_generate(tmp_path: Path, capsys) -> None:
     assert (save_dir / "task_spec.json").exists()
     assert (save_dir / "resolved_env_spec.json").exists()
     assert (save_dir / "preview.png").exists()
+
+    custom_dir = tmp_path / "custom-generated"
+    custom_exit = main(
+        [
+            "generate",
+            "--prompt",
+            "Make an obstructed maze",
+            "--llm-provider",
+            "mock",
+            "--save-dir",
+            str(custom_dir),
+        ]
+    )
+    custom_output = capsys.readouterr().out
+    custom_payload = json.loads((custom_dir / "resolved_env_spec.json").read_text(encoding="utf-8"))
+    assert custom_exit == 0
+    assert "generated:" in custom_output
+    assert custom_payload["template"] == "custom"
+    assert custom_payload["scene"] is not None
 
 
 def test_cli_run_replay_and_lookup_commands(tmp_path: Path, capsys) -> None:
@@ -126,7 +146,7 @@ def test_cli_agent_runs_full_harness(tmp_path: Path, capsys) -> None:
         [
             "agent",
             "--prompt",
-            "make a door key task and navigate to the goal",
+            "/generate make a door key task and navigate to the goal",
             "--llm-provider",
             "mock",
             "--save-dir",
@@ -138,5 +158,6 @@ def test_cli_agent_runs_full_harness(tmp_path: Path, capsys) -> None:
 
     assert exit_code == 0
     assert "done:" in output
+    assert "planner plan:" in output
     assert (save_dir / "trace.json").exists()
     assert (save_dir / "summary.md").exists()

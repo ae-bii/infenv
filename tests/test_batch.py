@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from infenv.batch import run_batch
+from infenv.batch import prompt_suite_path, run_batch
 from infenv.cli import main
 
 
@@ -73,3 +73,61 @@ def test_batch_cli_prints_summary(tmp_path: Path, capsys) -> None:
     assert "Batch summary" in output
     payload = json.loads((tmp_path / "batch_cli" / "results.json").read_text(encoding="utf-8"))
     assert payload["metrics"]["num_runs"] == 1
+
+
+def test_run_batch_writes_case_artifacts(tmp_path: Path) -> None:
+    prompts_path = tmp_path / "prompts.yaml"
+    prompts_path.write_text(
+        "\n".join(
+            [
+                "- name: obstructed_maze",
+                '  prompt: "Make an obstructed maze."',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_batch(
+        prompts_path,
+        [0],
+        save_dir=tmp_path / "batch_case",
+        policy_name="llm",
+        llm_provider="mock",
+        save_frames=False,
+        no_progress=True,
+    )
+
+    run_dir = Path(result.runs[0].run_dir)
+    assert (run_dir / "case_result.json").exists()
+    assert (run_dir / "case_summary.md").exists()
+
+
+def test_prompt_suite_path_resolves_broad_suite() -> None:
+    path = prompt_suite_path("broad-natural")
+
+    assert path.name == "broad_natural_prompts.yaml"
+
+
+def test_eval_prompts_cli_runs_suite(tmp_path: Path, capsys) -> None:
+    exit_code = main(
+        [
+            "eval-prompts",
+            "--suite",
+            "broad-natural",
+            "--seeds",
+            "0",
+            "--save-dir",
+            str(tmp_path / "eval"),
+            "--llm-provider",
+            "mock",
+            "--no-progress",
+        ]
+    )
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "Batch summary" in output
+    assert "report:" in output
+    assert (tmp_path / "eval" / "results.json").exists()
+    assert (tmp_path / "eval" / "summary.md").exists()
