@@ -7,6 +7,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from collections.abc import Iterable, Iterator
+from time import monotonic
 from typing import TypeVar
 
 from tqdm.auto import tqdm
@@ -66,10 +67,12 @@ def spinner(
     stop_event = threading.Event()
     lock = threading.Lock()
     line_width = 0
+    start_time = monotonic()
 
     def _write_frame(frame: str) -> None:
         nonlocal line_width
-        text = f"{frame} {message}"
+        elapsed = monotonic() - start_time
+        text = f"{frame} {message} [{elapsed:0.1f}s]"
         with lock:
             padding = max(0, line_width - len(text))
             sys.stderr.write("\r" + text + (" " * padding))

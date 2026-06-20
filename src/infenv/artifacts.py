@@ -50,3 +50,12 @@ def write_summary(path: Path, *, title: str, fields: dict[str, Any]) -> None:
         lines.append(f"- **{key}**: {value}")
     lines.append("")
     write_text(path, "\n".join(lines))
+
+
+def write_list_markdown(path: Path, *, title: str, lines: list[str]) -> None:
+    """Write a markdown document from a title and bullet lines."""
+
+    content = [f"# {title}", ""]
+    content.extend(lines)
+    content.append("")
+    write_text(path, "\n".join(content))

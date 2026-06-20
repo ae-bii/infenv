@@ -54,7 +54,7 @@ def validate_agent_run(
         save_frames=True,
     )
 
-    planner_llm = make_llm_client(llm_provider, config.planner_model)
+    planner_llm = make_llm_client(llm_provider, config.planner_model, role="planner")
     planner = make_planner(llm_provider, planner_llm)
     task = None
     resolved = None
@@ -183,7 +183,11 @@ def validate_agent_run(
                     else:
                         from infenv.policies.llm_navigator import LLMNavigatorPolicy
 
-                        navigator_llm = make_llm_client(llm_provider, config.navigator_model)
+                        navigator_llm = make_llm_client(
+                            llm_provider,
+                            config.navigator_model,
+                            role="navigator",
+                        )
                         policy = LLMNavigatorPolicy(navigator_llm)
                     navigator_action = policy.act(obs, info=info)
                     passed = (

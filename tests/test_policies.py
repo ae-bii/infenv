@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from infenv.policies.keyboard_policy import KeyboardPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
 from infenv.policies.random_policy import RandomPolicy
 from infenv.policies.replay_policy import ReplayPolicy
@@ -32,7 +31,7 @@ def test_mock_and_vision_policies_progress_through_actions() -> None:
     assert vision.act(None) == "forward"
 
 
-def test_replay_policy_and_keyboard_policy(tmp_path: Path, monkeypatch) -> None:
+def test_replay_policy(tmp_path: Path) -> None:
     trace_path = tmp_path / "trace.json"
     trace_path.write_text('[{"action": "left"}, {"action": "pickup"}]', encoding="utf-8")
     replay = ReplayPolicy(trace_path)
@@ -41,8 +40,3 @@ def test_replay_policy_and_keyboard_policy(tmp_path: Path, monkeypatch) -> None:
     assert replay.act(None) == "left"
     assert replay.act(None) == "pickup"
     assert replay.act(None) == "done"
-
-    keyboard = KeyboardPolicy()
-    keyboard.reset({})
-    monkeypatch.setattr("builtins.input", lambda prompt="": "a")
-    assert keyboard.act(None) == "left"

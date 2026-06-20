@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from infenv.artifacts import write_json, write_text
+from infenv.artifacts import write_json, write_list_markdown, write_text
 from infenv.compiler import compile_task
 from infenv.llm import StructuredOutputError
 from infenv.llm import make_llm_client
+from infenv.llm import openai_timeout_seconds_for_role
+from infenv.llm import planner_max_attempts
 from infenv.llm import write_structured_output_artifacts
 from infenv.planner import make_planner
+from infenv.policies.llm_navigator import NAVIGATOR_PROMPT_TIERS
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
 from infenv.progress import spinner
@@ -26,16 +29,24 @@ class AgentHarness:
         save_dir.mkdir(parents=True, exist_ok=True)
         write_text(save_dir / "command.txt", config.prompt + "\n")
 
-        planner_llm = make_llm_client(config.llm_provider, config.planner_model)
+        planner_llm = make_llm_client(config.llm_provider, config.planner_model, role="planner")
         planner = make_planner(config.llm_provider, planner_llm)
 
-        status(
+        planner_status = (
             f"planning prompt with model={config.planner_model} via "
-            f"{_client_label(config.llm_provider)}",
-            disable=not config.show_progress,
+            f"{_client_label(config.llm_provider)}"
         )
+        if config.llm_provider == "openai":
+            planner_status += (
+                f" (timeout={openai_timeout_seconds_for_role('planner'):.0f}s, "
+                f"attempts={planner_max_attempts()})"
+            )
+        status(planner_status, disable=not config.show_progress)
         try:
-            with spinner("waiting for planner response", disable=not config.show_progress):
+            with spinner(
+                f"waiting for planner response (max {planner_max_attempts()} attempts)",
+                disable=not config.show_progress,
+            ):
                 task = planner.plan(config.prompt, seed=config.seed)
         except StructuredOutputError as exc:
             status(
@@ -51,6 +62,12 @@ class AgentHarness:
         resolved = compile_task(task)
         write_json(save_dir / "task_spec.json", task)
         write_json(save_dir / "resolved_env_spec.json", resolved)
+        write_json(save_dir / "planner_plan.json", _planner_plan_payload(task, resolved.env_id))
+        write_list_markdown(
+            save_dir / "planner_plan.md",
+            title="InfEnv Planner Plan",
+            lines=_planner_plan_markdown_lines(task, resolved.env_id),
+        )
 
         env = MiniGridRuntime(resolved, obs_mode=config.obs_mode)
         try:
@@ -61,7 +78,19 @@ class AgentHarness:
             if config.llm_provider == "mock":
                 policy = MockNavigatorPolicy()
             else:
-                navigator_llm = make_llm_client(config.llm_provider, config.navigator_model)
+                status(
+                    (
+                        f"navigator model={config.navigator_model} via {_client_label(config.llm_provider)} "
+                        f"(timeout={openai_timeout_seconds_for_role('navigator'):.0f}s, "
+                        f"prompt_tiers={len(NAVIGATOR_PROMPT_TIERS)})"
+                    ),
+                    disable=not config.show_progress,
+                )
+                navigator_llm = make_llm_client(
+                    config.llm_provider,
+                    config.navigator_model,
+                    role="navigator",
+                )
                 policy = LLMNavigatorPolicy(navigator_llm)
 
             runner = PolicyRunner(
@@ -91,3 +120,42 @@ def _client_label(provider: str) -> str:
     if provider == "mock":
         return "mock client"
     return "OpenAI-compatible client"
+
+
+def _planner_plan_payload(task, env_id: str | None) -> dict:
+    goal = task.goal.model_dump(mode="json") if task.goal is not None else None
+    return {
+        "prompt": task.prompt,
+        "mission": task.mission,
+        "template": task.template,
+        "env_id": env_id,
+        "backend": task.backend,
+        "seed": task.seed,
+        "difficulty": task.difficulty,
+        "size": task.size,
+        "requires_navigation": task.requires_navigation,
+        "use_custom_layout": task.use_custom_layout,
+        "colors": list(task.colors),
+        "object_types": list(task.object_types),
+        "goal": goal,
+    }
+
+
+def _planner_plan_markdown_lines(task, env_id: str | None) -> list[str]:
+    goal_text = ""
+    if task.goal is not None:
+        goal_text = task.goal.text or task.goal.kind
+    return [
+        f"- **prompt**: {task.prompt}",
+        f"- **mission**: {task.mission}",
+        f"- **template**: {task.template}",
+        f"- **env_id**: {env_id}",
+        f"- **backend**: {task.backend}",
+        f"- **seed**: {task.seed}",
+        f"- **difficulty**: {task.difficulty}",
+        f"- **size**: {task.size}",
+        f"- **requires_navigation**: {task.requires_navigation}",
+        f"- **colors**: {', '.join(task.colors) if task.colors else 'none'}",
+        f"- **object_types**: {', '.join(task.object_types) if task.object_types else 'none'}",
+        f"- **goal**: {goal_text or 'none'}",
+    ]

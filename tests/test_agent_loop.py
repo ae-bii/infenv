@@ -26,6 +26,8 @@ def test_agent_harness_runs_mock_end_to_end(tmp_path: Path) -> None:
     assert (tmp_path / "command.txt").exists()
     assert (tmp_path / "task_spec.json").exists()
     assert (tmp_path / "resolved_env_spec.json").exists()
+    assert (tmp_path / "planner_plan.json").exists()
+    assert (tmp_path / "planner_plan.md").exists()
     assert (tmp_path / "trace.json").exists()
     assert (tmp_path / "summary.md").exists()
 
@@ -65,7 +67,7 @@ def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> N
 class FailingLLM:
     def complete_json_raw(self, *, system: str, prompt: str, schema: dict[str, object]) -> str:
         del system, prompt, schema
-        return "not json"
+        raise TimeoutError("Request timed out")
 
     def complete_json(
         self, *, system: str, prompt: str, schema: dict[str, object]
@@ -75,7 +77,7 @@ class FailingLLM:
 
     def complete_text(self, *, system: str, prompt: str) -> str:
         del system, prompt
-        return "still not json"
+        raise AssertionError("timeout retry should stay in schema mode")
 
 
 def test_agent_harness_writes_planner_failure_artifacts(tmp_path: Path, monkeypatch) -> None:
@@ -85,7 +87,7 @@ def test_agent_harness_writes_planner_failure_artifacts(tmp_path: Path, monkeypa
     )
 
     config = AgentRunConfig(
-        prompt="make a door key task and navigate to the goal",
+        prompt="invent a brand new maze topology that is not a stock MiniGrid template",
         llm_provider="openai",
         planner_model="deepseek-v4-flash",
         max_steps=20,

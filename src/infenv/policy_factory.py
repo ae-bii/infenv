@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Literal
 
 from infenv.llm import make_llm_client
-from infenv.policies.keyboard_policy import KeyboardPolicy
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
 from infenv.policies.random_policy import RandomPolicy
@@ -31,11 +30,11 @@ def make_policy(
     if policy == "llm":
         if llm_provider == "mock":
             return MockNavigatorPolicy()
-        return LLMNavigatorPolicy(make_llm_client(llm_provider, model))
+        return LLMNavigatorPolicy(make_llm_client(llm_provider, model, role="navigator"))
     if policy == "vision_stub":
         return VisionStubPolicy()
     if policy == "keyboard":
-        return KeyboardPolicy()
+        raise ValueError("keyboard policy is temporarily disabled")
     if policy == "replay":
         if trace_path is None:
             raise ValueError("replay policy requires trace_path")
