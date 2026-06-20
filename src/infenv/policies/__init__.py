@@ -1,19 +1,19 @@
-"""Policy interfaces and concrete policy implementations."""
+"""Policy implementations for InfEnv."""
 
 from infenv.policies.base import Policy
 from infenv.policies.keyboard_policy import KeyboardPolicy
-from infenv.policies.llm_policy import LLMPolicy
+from infenv.policies.llm_navigator import LLMNavigatorPolicy
+from infenv.policies.mock_navigator import MockNavigatorPolicy
 from infenv.policies.random_policy import RandomPolicy
 from infenv.policies.replay_policy import ReplayPolicy
-from infenv.policies.scripted_policy import ScriptedPolicy
-from infenv.policies.vision_policy_stub import VisionPolicyStub
+from infenv.policies.vision_stub import VisionStubPolicy
 
 __all__ = [
-    "Policy",
     "KeyboardPolicy",
-    "LLMPolicy",
+    "LLMNavigatorPolicy",
+    "MockNavigatorPolicy",
+    "Policy",
     "RandomPolicy",
     "ReplayPolicy",
-    "ScriptedPolicy",
-    "VisionPolicyStub",
+    "VisionStubPolicy",
 ]

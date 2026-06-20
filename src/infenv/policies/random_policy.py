@@ -1,34 +1,22 @@
-"""Random smoke-test policy."""
+"""Random policy for MiniGrid."""
 
 from __future__ import annotations
 
-from random import Random
-
-from infenv.actions import GridAction
-from infenv.actions import GridActionName
-from infenv.policies.base import Policy
-
-RANDOM_ACTIONS: tuple[GridActionName, ...] = (
-    "UP",
-    "DOWN",
-    "LEFT",
-    "RIGHT",
-    "PICKUP",
-    "TOGGLE",
-    "WAIT",
-)
+from typing import Any
 
 
-class RandomPolicy(Policy):
-    """Policy that samples uniformly from the supported grid actions."""
+class RandomPolicy:
+    """Sample actions directly from the environment action space."""
 
-    def __init__(self, seed: int | None = None):
-        self._rng = Random(seed)
-        self.task: dict[str, object] = {}
+    def __init__(self, action_space):
+        self.action_space = action_space
+        self.last_reason = "random policy"
 
-    def reset(self, task: dict) -> None:
-        self.task = dict(task)
+    def reset(self, task: dict[str, Any]) -> None:
+        del task
+        self.last_reason = "random policy reset"
 
-    def act(self, obs):
-        del obs
-        return GridAction(self._rng.choice(RANDOM_ACTIONS))
+    def act(self, obs: Any, info: dict[str, Any] | None = None) -> int:
+        del obs, info
+        self.last_reason = "sampled from action space"
+        return int(self.action_space.sample())

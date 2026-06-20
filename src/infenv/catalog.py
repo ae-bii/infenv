@@ -1,0 +1,164 @@
+"""Catalog of supported MiniGrid templates and environment IDs."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TemplateInfo:
+    """Metadata about a template in the MiniGrid catalog."""
+
+    name: str
+    description: str
+    env_ids: tuple[str, ...]
+
+
+TEMPLATE_CATALOG: dict[str, TemplateInfo] = {
+    "empty": TemplateInfo(
+        "empty",
+        "Empty room with a goal.",
+        (
+            "MiniGrid-Empty-5x5-v0",
+            "MiniGrid-Empty-6x6-v0",
+            "MiniGrid-Empty-8x8-v0",
+            "MiniGrid-Empty-16x16-v0",
+        ),
+    ),
+    "door_key": TemplateInfo(
+        "door_key",
+        "Locked door, matching key, goal behind door.",
+        (
+            "MiniGrid-DoorKey-5x5-v0",
+            "MiniGrid-DoorKey-6x6-v0",
+            "MiniGrid-DoorKey-8x8-v0",
+            "MiniGrid-DoorKey-16x16-v0",
+        ),
+    ),
+    "unlock": TemplateInfo("unlock", "Unlock a door.", ("MiniGrid-Unlock-v0",)),
+    "unlock_pickup": TemplateInfo(
+        "unlock_pickup",
+        "Unlock a door and pick up target object.",
+        ("MiniGrid-UnlockPickup-v0",),
+    ),
+    "blocked_unlock_pickup": TemplateInfo(
+        "blocked_unlock_pickup",
+        "Unblock, unlock, and pick up target.",
+        ("MiniGrid-BlockedUnlockPickup-v0",),
+    ),
+    "key_corridor": TemplateInfo(
+        "key_corridor",
+        "Find key in corridor layout.",
+        (
+            "MiniGrid-KeyCorridorS3R1-v0",
+            "MiniGrid-KeyCorridorS3R2-v0",
+            "MiniGrid-KeyCorridorS3R3-v0",
+            "MiniGrid-KeyCorridorS4R3-v0",
+            "MiniGrid-KeyCorridorS5R3-v0",
+        ),
+    ),
+    "locked_room": TemplateInfo(
+        "locked_room",
+        "Locked room task.",
+        ("MiniGrid-LockedRoom-v0",),
+    ),
+    "four_rooms": TemplateInfo(
+        "four_rooms",
+        "Four connected rooms.",
+        ("MiniGrid-FourRooms-v0",),
+    ),
+    "multi_room": TemplateInfo(
+        "multi_room",
+        "Chain of connected rooms.",
+        (
+            "MiniGrid-MultiRoom-N2-S4-v0",
+            "MiniGrid-MultiRoom-N4-S5-v0",
+            "MiniGrid-MultiRoom-N6-v0",
+        ),
+    ),
+    "goto_object": TemplateInfo(
+        "goto_object",
+        "Go to a specified object.",
+        ("MiniGrid-GoToObject-6x6-N2-v0", "MiniGrid-GoToObject-8x8-N2-v0"),
+    ),
+    "goto_door": TemplateInfo(
+        "goto_door",
+        "Go to a specified door.",
+        ("MiniGrid-GoToDoor-8x8-v0",),
+    ),
+    "fetch": TemplateInfo(
+        "fetch",
+        "Pick up target object among distractors.",
+        ("MiniGrid-Fetch-5x5-N2-v0", "MiniGrid-Fetch-6x6-N2-v0", "MiniGrid-Fetch-8x8-N3-v0"),
+    ),
+    "put_near": TemplateInfo(
+        "put_near",
+        "Put one object near another.",
+        ("MiniGrid-PutNear-6x6-N2-v0", "MiniGrid-PutNear-8x8-N3-v0"),
+    ),
+    "red_blue_door": TemplateInfo(
+        "red_blue_door",
+        "Open red and blue doors in order.",
+        ("MiniGrid-RedBlueDoors-6x6-v0", "MiniGrid-RedBlueDoors-8x8-v0"),
+    ),
+    "lava_gap": TemplateInfo(
+        "lava_gap",
+        "Cross through a safe lava gap.",
+        ("MiniGrid-LavaGapS5-v0", "MiniGrid-LavaGapS6-v0", "MiniGrid-LavaGapS7-v0"),
+    ),
+    "crossing": TemplateInfo(
+        "crossing",
+        "Cross lava or wall barriers.",
+        (
+            "MiniGrid-LavaCrossingS9N1-v0",
+            "MiniGrid-LavaCrossingS9N2-v0",
+            "MiniGrid-LavaCrossingS11N5-v0",
+            "MiniGrid-SimpleCrossingS9N1-v0",
+            "MiniGrid-SimpleCrossingS11N5-v0",
+        ),
+    ),
+    "dynamic_obstacles": TemplateInfo(
+        "dynamic_obstacles",
+        "Avoid moving obstacles.",
+        (
+            "MiniGrid-Dynamic-Obstacles-5x5-v0",
+            "MiniGrid-Dynamic-Obstacles-6x6-v0",
+            "MiniGrid-Dynamic-Obstacles-8x8-v0",
+            "MiniGrid-Dynamic-Obstacles-16x16-v0",
+        ),
+    ),
+    "memory": TemplateInfo(
+        "memory",
+        "Remember cue and choose matching target.",
+        ("MiniGrid-MemoryS7-v0", "MiniGrid-MemoryS11-v0", "MiniGrid-MemoryS13-v0"),
+    ),
+    "playground": TemplateInfo(
+        "playground",
+        "Open-ended object interaction playground.",
+        ("MiniGrid-Playground-v0",),
+    ),
+}
+
+
+def list_templates() -> list[str]:
+    """Return the sorted template names."""
+
+    return sorted(TEMPLATE_CATALOG)
+
+
+def list_env_ids() -> list[str]:
+    """Return the sorted unique MiniGrid environment IDs in the catalog."""
+
+    env_ids: list[str] = []
+    for info in TEMPLATE_CATALOG.values():
+        env_ids.extend(info.env_ids)
+    return sorted(set(env_ids))
+
+
+def get_template(name: str) -> TemplateInfo:
+    """Look up a template by name."""
+
+    normalized = name.strip().lower()
+    if normalized not in TEMPLATE_CATALOG:
+        raise ValueError(f"unknown template: {name}")
+    return TEMPLATE_CATALOG[normalized]

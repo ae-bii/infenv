@@ -5,11 +5,15 @@ description = "Infinite Environment Generation via an Agent Harness"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "cyclopts",
+    "gymnasium",
+    "minigrid",
     "numpy",
-    "pygame",
     "pydantic",
     "pyyaml",
     "rich",
+    "pillow",
+    "tqdm",
 ]
 
 [build-system]
@@ -37,3 +41,25 @@ indent-style = "space"
 
 [tool.ty.src]
 include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+python_files = [
+    "test_specs.py",
+    "test_llm_mock.py",
+    "test_planner_mock.py",
+    "test_catalog.py",
+    "test_compiler.py",
+    "test_runtime.py",
+    "test_observation_text.py",
+    "test_actions.py",
+    "test_progress.py",
+    "test_llm_navigator.py",
+    "test_runner.py",
+    "test_agent_loop.py",
+    "test_artifacts.py",
+    "test_cli.py",
+    "test_batch.py",
+    "test_reviewer_demo.py",
+    "test_validate_agent.py",
+    "test_policies.py",
+]

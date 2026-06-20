@@ -1,43 +1,15 @@
-"""Policy execution loop for InfEnv runtimes."""
+"""Policy execution loop for the MiniGrid harness."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from typing import Any
-from typing import TypedDict
 
-import numpy as np
-import pygame
-
-from infenv.actions import to_world_action
-
-
-class TraceEntry(TypedDict):
-    """Single policy/environment step."""
-
-    step: int
-    action: str
-    reward: float | dict[str, int]
-    events: list[str]
-    new_events: list[str]
-    verifier_events: list[str]
-    new_verifier_events: list[str]
-    success: bool
-    agent_position: tuple[int, int] | None
-    inventory: list[str]
-    failure_reason: str | None
-    terminated: bool
-    truncated: bool
-
-
-class PolicyRunResult(TypedDict):
-    """Result payload returned by the policy runner."""
-
-    success: bool
-    steps: int
-    trace: list[TraceEntry]
-    final_info: dict[str, Any]
+from infenv.actions import action_name
+from infenv.artifacts import ensure_dir, save_frame, write_json, write_summary
+from infenv.observation_text import make_text_observation
+from infenv.progress import track
 
 
 class PolicyRunner:
@@ -47,95 +19,139 @@ class PolicyRunner:
         self,
         env,
         policy,
-        max_steps: int = 500,
-        save_frames: bool = False,
-        save_dir: str | Path | None = None,
+        *,
+        max_steps: int = 200,
+        save_dir: Path | None = None,
+        save_frames: bool = True,
+        show_progress: bool = True,
     ):
         self.env = env
         self.policy = policy
         self.max_steps = max_steps
+        self.save_dir = save_dir
         self.save_frames = save_frames
-        self.save_dir = Path(save_dir) if save_dir is not None else None
-        self.frames_dir = self.save_dir / "frames" if self.save_dir is not None else None
+        self.show_progress = show_progress
 
+    def run(self) -> dict[str, Any]:
         if self.save_dir is not None:
-            self.save_dir.mkdir(parents=True, exist_ok=True)
-        if self.frames_dir is not None:
-            self.frames_dir.mkdir(parents=True, exist_ok=True)
+            ensure_dir(self.save_dir)
 
-    def run(self) -> PolicyRunResult:
-        reset_result = self.env.reset()
-        if isinstance(reset_result, tuple) and len(reset_result) == 2:
-            obs, reset_info = reset_result
-        else:
-            obs = reset_result
-            reset_info = {}
+        obs, info = self.env.reset()
+        self.policy.reset(
+            {
+                "info": info,
+                "mission": info.get("mission"),
+                "env_id": info.get("env_id"),
+                "template": info.get("template"),
+                "task": info.get("task"),
+            }
+        )
 
-        task = {
-            "goal": self.env.goal,
-            "scene": self.env.scene_spec,
-        }
-        self.policy.reset(task)
-
-        trace: list[TraceEntry] = []
-        info: dict[str, object] = dict(reset_info)
+        trace: list[dict[str, Any]] = []
+        total_reward = 0.0
         terminated = False
         truncated = False
+        preview_saved = False
+        last_action: str | None = None
+        last_reward: float | None = None
 
-        for step_idx in range(self.max_steps):
-            action = self.policy.act(obs)
+        if self.save_dir is not None:
+            frame = self.env.render()
+            if frame is not None:
+                save_frame(self.save_dir / "preview.png", frame)
+                preview_saved = True
+
+        for step in track(
+            range(self.max_steps),
+            total=self.max_steps,
+            desc="navigating",
+            disable=not self.show_progress,
+        ):
+            observation_text = make_text_observation(
+                obs,
+                info,
+                last_action=last_action,
+                last_reward=last_reward,
+                step=step,
+            )
+
+            action = self.policy.act(obs, info=info)
             obs, reward, terminated, truncated, info = self.env.step(action)
+            total_reward += float(reward)
+
+            frame_path = None
+            if self.save_dir is not None and self.save_frames:
+                frame = self.env.render()
+                if frame is not None:
+                    frame_path = self.save_dir / "frames" / f"{step:06d}.png"
+                    save_frame(frame_path, frame)
+
             trace.append(
                 {
-                    "step": step_idx,
-                    "action": serialize_action(action),
-                    "reward": reward,
-                    "events": list(info.get("events", [])),
-                    "new_events": list(info.get("new_events", [])),
-                    "verifier_events": list(info.get("verifier_events", [])),
-                    "new_verifier_events": list(info.get("new_verifier_events", [])),
-                    "success": bool(info.get("success", False)),
+                    "step": step,
+                    "observation_text": observation_text,
+                    "action": action_name(action),
+                    "llm_reason": getattr(self.policy, "last_reason", None),
+                    "reward": float(reward),
+                    "terminated": bool(terminated),
+                    "truncated": bool(truncated),
+                    "success": bool(info.get("success", False))
+                    or (bool(terminated) and not bool(truncated) and float(reward) > 0.0),
                     "agent_position": info.get("agent_position"),
                     "inventory": list(info.get("inventory", [])),
-                    "failure_reason": info.get("failure_reason"),
-                    "terminated": terminated,
-                    "truncated": truncated,
+                    "info": _json_safe_info(info),
+                    "frame_path": str(frame_path) if frame_path is not None else None,
                 }
             )
 
-            if self.save_frames and self.frames_dir is not None:
-                self._save_frame(step_idx)
+            last_action = action_name(action)
+            last_reward = float(reward)
 
-            if terminated or truncated:
+            if terminated or truncated or last_action == "done":
                 break
 
-        result: PolicyRunResult = {
-            "success": trace[-1]["success"] if trace else bool(reset_info.get("success", False)),
+        final_info = _json_safe_info(info)
+        result = {
             "steps": len(trace),
+            "total_reward": total_reward,
+            "terminated": bool(terminated),
+            "truncated": bool(truncated),
             "trace": trace,
-            "final_info": info,
+            "preview_saved": preview_saved,
+            "final_info": final_info,
+            "success": bool(trace[-1]["success"]) if trace else False,
+            "policy_name": type(self.policy).__name__,
+            "env_id": final_info.get("env_id"),
+            "template": final_info.get("template"),
+            "mission": final_info.get("mission"),
         }
 
         if self.save_dir is not None:
-            trace_path = self.save_dir / "trace.json"
-            trace_path.write_text(
-                json.dumps(result, indent=2, default=str) + "\n",
-                encoding="utf-8",
+            write_json(self.save_dir / "trace.json", trace)
+            write_json(self.save_dir / "run_result.json", result)
+            write_summary(
+                self.save_dir / "summary.md",
+                title="InfEnv Agent Run",
+                fields={
+                    "mission": final_info.get("mission"),
+                    "env_id": final_info.get("env_id"),
+                    "template": final_info.get("template"),
+                    "steps": len(trace),
+                    "total_reward": total_reward,
+                    "terminated": bool(terminated),
+                    "truncated": bool(truncated),
+                },
             )
 
         return result
 
-    def _save_frame(self, step_idx: int) -> None:
-        if self.frames_dir is None:
-            return
 
-        frame = np.asarray(self.env.render("rgb_array"))
-        if not pygame.get_init():
-            pygame.init()
-        surface = pygame.surfarray.make_surface(np.transpose(frame, (1, 0, 2)))
-        pygame.image.save(surface, self.frames_dir / f"{step_idx:04d}.png")
-
-
-def serialize_action(action) -> str:
-    """Convert a policy action to the canonical runtime action string."""
-    return to_world_action(action).value
+def _json_safe_info(info: dict[str, Any]) -> dict[str, Any]:
+    safe: dict[str, Any] = {}
+    for key, value in info.items():
+        try:
+            json.dumps(value)
+            safe[key] = value
+        except Exception:
+            safe[key] = str(value)
+    return safe

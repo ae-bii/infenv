@@ -1,20 +1,34 @@
-"""Interactive keyboard-driven policy."""
+"""Keyboard policy for interactive smoke testing."""
 
 from __future__ import annotations
 
-from infenv.actions import normalize_action
-from infenv.policies.base import Policy
+from typing import Any
 
 
-class KeyboardPolicy(Policy):
-    """Policy that reads actions from stdin."""
+KEYBOARD_MAP = {
+    "a": "left",
+    "d": "right",
+    "w": "forward",
+    " ": "pickup",
+    "q": "drop",
+    "e": "toggle",
+    "": "done",
+}
+
+
+class KeyboardPolicy:
+    """Prompt the user for each next action."""
 
     def __init__(self):
-        self.task: dict[str, object] = {}
+        self.last_reason = "keyboard policy"
 
-    def reset(self, task: dict) -> None:
-        self.task = dict(task)
+    def reset(self, task: dict[str, Any]) -> None:
+        del task
+        self.last_reason = "keyboard reset"
 
-    def act(self, obs):
-        del obs
-        return normalize_action(input("action> "))
+    def act(self, obs: Any, info: dict[str, Any] | None = None) -> str:
+        del obs, info
+        key = input("action [a/d/w/space/q/e/enter]: ")
+        action = KEYBOARD_MAP.get(key, "done")
+        self.last_reason = f"keyboard selected {action}"
+        return action

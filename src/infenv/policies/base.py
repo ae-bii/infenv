@@ -1,17 +1,15 @@
-"""Policy interface for attaching agents to an InfEnv runtime."""
+"""Policy interface for the MiniGrid harness."""
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
+from typing import Any, Protocol
 
 
-class Policy(ABC):
-    """Abstract policy interface."""
+class Policy(Protocol):
+    """Shared protocol for all policies."""
 
-    @abstractmethod
-    def reset(self, task: dict) -> None:
-        """Reset the policy for a new task description."""
+    def reset(self, task: dict[str, Any]) -> None:
+        ...
 
-    @abstractmethod
-    def act(self, obs):
-        """Return the next action for the given observation."""
+    def act(self, obs: Any, info: dict[str, Any] | None = None) -> int | str:
+        ...
