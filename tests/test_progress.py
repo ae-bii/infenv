@@ -30,4 +30,6 @@ def test_spinner_writes_frames(monkeypatch) -> None:
 
     output = buffer.getvalue()
     assert "waiting for planner response" in output
-    assert any(frame in output for frame in ("-", "\\", "|", "/"))
+    assert any(
+        frame in output for frame in ("⠋ ", "⠙ ", "⠹ ", "⠸ ", "⠼ ", "⠴ ", "⠦ ", "⠧ ", "⠇ ", "⠏ ")
+    )

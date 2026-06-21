@@ -7,12 +7,13 @@ import sys
 import threading
 from contextlib import contextmanager
 from collections.abc import Iterable, Iterator
-from time import monotonic
 from typing import TypeVar
 
 from tqdm.auto import tqdm
 
 T = TypeVar("T")
+
+_CIRCLE_SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 
 def progress_enabled(disable: bool | None = None) -> bool:
@@ -63,16 +64,13 @@ def spinner(
         yield
         return
 
-    frames = ("-", "\\", "|", "/")
     stop_event = threading.Event()
     lock = threading.Lock()
     line_width = 0
-    start_time = monotonic()
 
     def _write_frame(frame: str) -> None:
         nonlocal line_width
-        elapsed = monotonic() - start_time
-        text = f"{frame} {message} [{elapsed:0.1f}s]"
+        text = f"{frame} {message}"
         with lock:
             padding = max(0, line_width - len(text))
             sys.stderr.write("\r" + text + (" " * padding))
@@ -82,10 +80,10 @@ def spinner(
     def _run() -> None:
         index = 0
         while not stop_event.wait(interval):
-            _write_frame(frames[index % len(frames)])
+            _write_frame(_CIRCLE_SPINNER_FRAMES[index % len(_CIRCLE_SPINNER_FRAMES)])
             index += 1
 
-    _write_frame(frames[0])
+    _write_frame(_CIRCLE_SPINNER_FRAMES[0])
     thread = threading.Thread(target=_run, daemon=True)
     thread.start()
     try:

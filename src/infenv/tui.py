@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import importlib
 import itertools
 import os
-import queue
 import re
 import secrets
-import textwrap
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from threading import Event
@@ -16,7 +17,9 @@ from typing import Any
 from typing import Callable
 from typing import Literal
 
-from infenv.actions import VALID_ACTION_NAMES
+from rich.text import Text
+from rich.spinner import Spinner
+
 from infenv.artifacts import save_frame
 from infenv.artifacts import write_json
 from infenv.artifacts import write_text
@@ -37,6 +40,11 @@ from infenv.runner import PolicyRunner
 from infenv.runtime import MiniGridRuntime
 from infenv.specs import ResolvedEnvSpec
 from infenv.specs import TaskSpec
+
+try:  # pragma: no cover - optional during fallback bootstrapping
+    from textual.widgets import RichLog as _RichLogBase
+except ModuleNotFoundError:  # pragma: no cover - fallback-only environment
+    _RichLogBase = object  # type: ignore[assignment]
 
 
 def startup_help_text(session_dir: Path) -> str:
@@ -66,10 +74,184 @@ def startup_help_text(session_dir: Path) -> str:
             "",
             f"Artifacts will be written under: {session_dir}",
             "",
-            "Keyboard play uses a separate pygame window: W/↑ forward, A/← left, "
-            "D/→ right, Space pickup, E/T toggle, Q/Backspace drop, Enter done, Esc quit.",
+            f"Keyboard play opens a separate pygame window in a child process: {_keyboard_control_hint()}",
         ]
     )
+
+
+def _keyboard_control_hint() -> str:
+    return "W/↑ forward, A/← left, D/→ right, Space pickup, E/T toggle, Q/Backspace drop, Enter done, Esc / window close stop."
+
+
+def format_status_message(text: str, *, busy: bool = False, frame_index: int = 0) -> Text | Spinner:
+    if not busy:
+        return Text(text)
+    del frame_index
+    return Spinner("dots", text=text, style="bright_cyan")
+
+
+def _stringify_log_value(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return str(value)
+
+
+def _render_key_value_line(label: str, value: Any, *, label_style: str, value_style: str) -> Text:
+    text = Text()
+    text.append(label, style=label_style)
+    text.append(": ", style="dim")
+    text.append(_stringify_log_value(value), style=value_style)
+    return text
+
+
+def render_command_echo(command: str) -> Text:
+    text = Text()
+    text.append("> ", style="bold magenta")
+    text.append(command, style="bold white")
+    return text
+
+
+def render_structured_event(event: str, **fields: Any) -> Text:
+    text = _render_key_value_line(
+        "event", event, label_style="bold magenta", value_style="bright_cyan"
+    )
+    for key, value in fields.items():
+        text.append("\n")
+        text.append(
+            _render_key_value_line(key, value, label_style="bold cyan", value_style="white")
+        )
+    return text
+
+
+def render_step_summary(
+    *,
+    step: Any,
+    action: Any,
+    reward: Any,
+    pos: Any,
+    reason: Any = "",
+    intent: Any = "",
+) -> Text:
+    return render_structured_event(
+        "step_finished",
+        step=step,
+        action=action,
+        reward=reward,
+        pos=pos,
+        reason=reason,
+        intent=intent,
+    )
+
+
+def render_error_line(prefix: str, error: Any) -> Text:
+    text = Text()
+    text.append(prefix, style="bold red")
+    text.append(": ", style="red")
+    text.append(_stringify_log_value(error), style="white")
+    return text
+
+
+def render_panel_fields(
+    fields: list[tuple[str, Any]],
+    *,
+    label_style: str,
+    value_style: str,
+) -> Text:
+    text = Text()
+    for index, (label, value) in enumerate(fields):
+        if index:
+            text.append("\n")
+        text.append(label, style=label_style)
+        text.append(": ", style="dim")
+        text.append(_stringify_log_value(value), style=value_style)
+    return text
+
+
+def render_config_panel_text() -> Text:
+    config = current_llm_config()
+    fields = [(key, value) for key, value in config.items()]
+    return render_panel_fields(
+        fields,
+        label_style="bold cyan",
+        value_style="bright_white",
+    )
+
+
+def render_environment_panel_text(task: TaskSpec, resolved: ResolvedEnvSpec) -> Text:
+    scene_text = "custom scene" if resolved.scene is not None else "stock MiniGrid env"
+    return render_panel_fields(
+        [
+            ("Prompt", task.prompt),
+            ("Template", resolved.template),
+            ("Env", resolved.env_id),
+            ("Mode", scene_text),
+            ("Mission", task.mission),
+        ],
+        label_style="bold magenta",
+        value_style="white",
+    )
+
+
+def render_artifact_panel_text(
+    save_dir: Path,
+    *,
+    preview_exists: bool,
+    animation_path: str | None = None,
+) -> Text:
+    preview_text = str(save_dir / "preview.png") if preview_exists else "none"
+    return render_panel_fields(
+        [
+            ("Last output", save_dir),
+            ("Preview", preview_text),
+            ("Animation", animation_path or "none"),
+            ("Trace", save_dir / "trace.json"),
+        ],
+        label_style="bold green",
+        value_style="bright_cyan",
+    )
+
+
+def format_output_message(message: Any) -> Any:
+    """Normalize log text into explicit Rich renderables."""
+
+    if isinstance(message, Text):
+        return message
+    if isinstance(message, str) and message.startswith("> "):
+        return render_command_echo(message[2:])
+    if hasattr(message, "__rich_console__") or hasattr(message, "__rich__"):
+        return message
+    return Text(_stringify_log_value(message))
+
+
+class OutputLog(_RichLogBase):
+    """Rich output pane used by the TUI."""
+
+    def __init__(self, **kwargs: Any):
+        if _RichLogBase is object:  # pragma: no cover - fallback-only environment
+            raise RuntimeError("Textual RichLog is unavailable")
+        super().__init__(
+            wrap=True,
+            highlight=False,
+            markup=False,
+            auto_scroll=True,
+            min_width=0,
+            **kwargs,
+        )
+
+    def write(self, message: Any, *args: Any, **kwargs: Any) -> Any:
+        return super().write(format_output_message(message), *args, **kwargs)
+
+    def write_line(self, message: Any) -> Any:
+        return self.write(message)
+
+    def action_copy(self) -> None:
+        selected = self.screen.get_selected_text()
+        if selected:
+            self.app.copy_to_clipboard(selected)
 
 
 def run_tui() -> int:
@@ -92,9 +274,9 @@ def run_tui() -> int:
     Header = getattr(textual_widgets, "Header")
     Input = getattr(textual_widgets, "Input")
     OptionList = getattr(textual_widgets, "OptionList")
-    TextArea = getattr(textual_widgets, "TextArea")
     Static = getattr(textual_widgets, "Static")
     Option = getattr(textual_option_list, "Option")
+    OutputLog.BINDINGS = [Binding("ctrl+shift+c", "copy", show=False)]
 
     class CommandInput(Input):
         BINDINGS = [
@@ -150,32 +332,6 @@ def run_tui() -> int:
             if self._suggestion_accept():
                 return
             await super().action_submit()
-
-    class OutputLog(TextArea):
-        def __init__(self, **kwargs: Any):
-            super().__init__(
-                text="",
-                soft_wrap=True,
-                read_only=True,
-                show_cursor=False,
-                show_line_numbers=False,
-                compact=True,
-                highlight_cursor_line=False,
-                **kwargs,
-            )
-
-        def write(self, message: str) -> None:
-            if not message:
-                return
-            text = message if message.endswith("\n") else f"{message}\n"
-            self.insert(text, self.document.end, maintain_selection_offset=False)
-            self.scroll_end(animate=False, immediate=True, x_axis=False)
-
-        def write_line(self, message: str) -> None:
-            self.write(message)
-
-        def clear(self) -> None:
-            self.text = ""
 
     class InfEnvTUI(App[None]):
         CSS = """
@@ -235,8 +391,8 @@ def run_tui() -> int:
             self._history_draft = ""
             self._active_cancel_event: Event | None = None
             self._active_worker: Any | None = None
-            self._manual_policy: TUIKeyboardPolicy | None = None
-            self._pending_policy_override: Any | None = None
+            self._status_renderable: Text | Spinner = Text("Idle")
+            self._status_busy = False
 
         def compose(self) -> Any:
             yield Header(show_clock=True)
@@ -259,10 +415,10 @@ def run_tui() -> int:
                         suggestion_hide=self._suggestion_hide,
                     )
                 with Vertical(id="right"):
-                    yield Static(self._config_text(), id="config-panel", classes="panel")
+                    yield Static(render_config_panel_text(), id="config-panel", classes="panel")
                     yield Static("No environment generated yet.", id="env-panel", classes="panel")
                     yield Static("No artifacts yet.", id="artifact-panel", classes="panel")
-                    yield Static("Idle", id="status-panel", classes="panel")
+                    yield Static(self._status_renderable, id="status-panel", classes="panel")
             yield Footer()
 
         def on_mount(self) -> None:
@@ -270,6 +426,7 @@ def run_tui() -> int:
             self._set_suggestions_visible(False)
             self._log(startup_help_text(self.session_dir))
             self._focus_input()
+            self.set_interval(0.16, self._tick_status_spinner)
 
         def on_input_changed(self, event: Any) -> None:
             if getattr(event.input, "id", "") != "command-input":
@@ -281,14 +438,11 @@ def run_tui() -> int:
             event.input.value = ""
             self._set_suggestions_visible(False)
             if text == "":
-                if self._manual_policy is not None:
-                    self._manual_policy.enqueue("done")
-                    self._log("keyboard action queued: done")
                 return
-            if self._manual_policy is not None and text.lower() in VALID_ACTION_NAMES:
-                action = text.lower()
-                self._manual_policy.enqueue(action)
-                self._log(f"keyboard action queued: {action}")
+            if self._keyboard_child_active():
+                self._log(
+                    "Keyboard run is active. Use Esc or close the pygame window before sending more commands."
+                )
                 self._focus_input()
                 return
             self._push_history(text)
@@ -320,21 +474,7 @@ def run_tui() -> int:
             if key in {"escape", "esc"} and self._suggestion_hide():
                 event.stop()
                 return
-            if self._manual_policy is None:
-                return
-            action = {
-                "w": "forward",
-                "a": "left",
-                "d": "right",
-                "space": "pickup",
-                "q": "drop",
-                "e": "toggle",
-            }.get(key)
-            if action is None:
-                return
-            self._manual_policy.enqueue(action)
-            self._log(f"keyboard action queued: {action}")
-            event.stop()
+            return
 
         def _history_prev(self, current_value: str) -> str:
             if not self._history:
@@ -474,7 +614,7 @@ def run_tui() -> int:
                 return
 
         def _start_command_worker(self, text: str) -> None:
-            self._set_status("Parsing command...")
+            self._set_status("Parsing command...", busy=True)
             self._log("Parsing command...")
             self.run_worker(
                 lambda: self._command_worker(text),
@@ -515,8 +655,8 @@ def run_tui() -> int:
             self.call_from_thread(self._focus_input)
 
         def _start_generate(self, prompt: str, *, seed: int) -> None:
-            self._set_status(f"Planning environment seed={seed} for: {prompt}")
-            self._log(f"Queued generate command seed={seed}")
+            self._set_status(f"Planning environment seed={seed} for: {prompt}", busy=True)
+            self._log(render_structured_event("generate_requested", seed=seed, prompt=prompt))
             self.run_worker(
                 lambda: self._generate_worker(prompt, seed=seed),
                 name="generate",
@@ -539,7 +679,10 @@ def run_tui() -> int:
                 )
             except Exception as exc:
                 self.call_from_thread(self._set_status, "Generate failed")
-                self.call_from_thread(self._log, f"generate failed: {type(exc).__name__}: {exc}")
+                self.call_from_thread(
+                    self._log,
+                    render_error_line("generate failed", f"{type(exc).__name__}: {exc}"),
+                )
                 return
 
             self.call_from_thread(self._finish_generate, task, resolved, save_dir)
@@ -553,7 +696,11 @@ def run_tui() -> int:
             self.current_task = task
             self.current_resolved = resolved
             self._set_status("Generate complete")
-            self._log(f"Generated template={resolved.template} env={resolved.env_id}")
+            self._log(
+                render_structured_event(
+                    "generated", template=resolved.template, env=resolved.env_id
+                )
+            )
             self._set_env_panel(task, resolved)
             self._set_artifact_panel(save_dir, preview_exists=(save_dir / "preview.png").exists())
 
@@ -561,14 +708,39 @@ def run_tui() -> int:
             if self.current_resolved is None:
                 self._log("No current environment. Generate one first.")
                 return
-            self._set_status(f"Running policy={policy_name}")
-            self._log(f"Queued run command for policy={policy_name}")
+            if policy_name == "keyboard" and self._keyboard_child_active():
+                self._log(
+                    "Keyboard run is active. Use Esc or close the pygame window before starting another command."
+                )
+                return
+            self._set_status(f"Running policy={policy_name}", busy=True)
+            self._log(render_structured_event("run_requested", policy=policy_name))
             self._stop_active_run(silent=True)
+            if policy_name == "keyboard":
+                self._set_status(f"Launching pygame keyboard window: {_keyboard_control_hint()}")
+                self._log(
+                    render_structured_event(
+                        "keyboard_mode",
+                        controls=_keyboard_control_hint(),
+                        transport="subprocess",
+                    )
+                )
+                self._active_worker = self.run_worker(
+                    lambda: self._keyboard_run_worker(),
+                    name="run",
+                    group="run",
+                    thread=True,
+                    exclusive=True,
+                    exit_on_error=False,
+                )
+                return
             cancel_event = Event()
             self._active_cancel_event = cancel_event
-            self._pending_policy_override = None
             self._active_worker = self.run_worker(
-                lambda: self._run_worker(policy_name),
+                lambda: self._run_worker(
+                    policy_name,
+                    cancel_event=cancel_event,
+                ),
                 name="run",
                 group="run",
                 thread=True,
@@ -576,7 +748,12 @@ def run_tui() -> int:
                 exit_on_error=False,
             )
 
-        def _run_worker(self, policy_name: str) -> None:
+        def _run_worker(
+            self,
+            policy_name: str,
+            *,
+            cancel_event: Event,
+        ) -> None:
             resolved = self.current_resolved
             if resolved is None:
                 self.call_from_thread(self._log, "No current environment. Generate one first.")
@@ -589,17 +766,53 @@ def run_tui() -> int:
                     policy_name=policy_name,
                     llm_provider=_current_provider(),
                     navigator_model=default_navigator_model(),
-                    policy_override=getattr(self, "_pending_policy_override", None),
-                    cancel_event=self._active_cancel_event,
+                    policy_override=None,
+                    cancel_event=cancel_event,
                     event_callback=lambda event: self.call_from_thread(
                         self._handle_runner_event, event
                     ),
                 )
             except Exception as exc:
                 self.call_from_thread(self._set_status, "Run failed")
-                self.call_from_thread(self._log, f"run failed: {type(exc).__name__}: {exc}")
+                self.call_from_thread(
+                    self._log,
+                    render_error_line("run failed", f"{type(exc).__name__}: {exc}"),
+                )
                 self.call_from_thread(self._clear_active_run)
                 return
+            self.call_from_thread(self._finish_run, result, save_dir)
+
+        def _keyboard_run_worker(self) -> None:
+            resolved = self.current_resolved
+            if resolved is None:
+                self.call_from_thread(self._log, "No current environment. Generate one first.")
+                self.call_from_thread(self._clear_active_run)
+                return
+            try:
+                result, save_dir, stdout, stderr = _run_keyboard_child_process(
+                    resolved,
+                    session_dir=self.session_dir,
+                    artifact_counter=self._artifact_counter,
+                    llm_provider=_current_provider(),
+                    navigator_model=default_navigator_model(),
+                )
+            except Exception as exc:
+                self.call_from_thread(self._set_status, "Run failed")
+                self.call_from_thread(
+                    self._log,
+                    render_error_line("run failed", f"{type(exc).__name__}: {exc}"),
+                )
+                self.call_from_thread(self._clear_active_run)
+                self.call_from_thread(self._focus_input)
+                return
+
+            if isinstance(stdout, str) and stdout.strip():
+                self.call_from_thread(self._log, stdout.rstrip())
+            if isinstance(stderr, str) and stderr.strip():
+                self.call_from_thread(
+                    self._log,
+                    render_error_line("keyboard subprocess stderr", stderr.rstrip()),
+                )
             self.call_from_thread(self._finish_run, result, save_dir)
 
         def _finish_run(self, result: dict[str, Any], save_dir: Path) -> None:
@@ -607,7 +820,13 @@ def run_tui() -> int:
                 self._set_status("Run stopped")
             else:
                 self._set_status("Run complete")
-            self._log(f"Run finished steps={result['steps']} reward={result['total_reward']:.2f}")
+            self._log(
+                render_structured_event(
+                    "run_finished",
+                    steps=result["steps"],
+                    total_reward=result["total_reward"],
+                )
+            )
             self._set_artifact_panel(
                 save_dir,
                 preview_exists=(save_dir / "preview.png").exists(),
@@ -619,70 +838,83 @@ def run_tui() -> int:
         def _handle_runner_event(self, event: dict[str, Any]) -> None:
             event_type = event.get("type")
             if event_type == "run_started":
-                self._log(f"Run started env={event.get('env_id')} template={event.get('template')}")
+                self._log(
+                    render_structured_event(
+                        "run_started",
+                        env=event.get("env_id"),
+                        template=event.get("template"),
+                    )
+                )
                 return
             if event_type == "step_started":
-                self._set_status(f"Step {event.get('step')} in progress")
+                self._set_status(f"Step {event.get('step')} in progress", busy=True)
+                self._log(render_structured_event("step_started", step=event.get("step")))
                 observation_text = event.get("observation_text")
                 if isinstance(observation_text, str) and observation_text.strip():
                     self._log(observation_text)
                 return
             if event_type == "remote_call_started":
-                self._log(f"Waiting for navigator response at step {event.get('step')}")
-                self._set_status("Waiting for navigator")
+                self._log(render_structured_event("remote_call_started", step=event.get("step")))
+                self._set_status("Waiting for navigator", busy=True)
                 return
             if event_type == "step_finished":
                 self._log(
-                    "step="
-                    f"{event.get('step')} action={event.get('action')} "
-                    f"reward={event.get('reward')} pos={event.get('agent_position')} "
-                    f"reason={event.get('llm_reason') or ''} "
-                    f"intent={event.get('llm_intent') or ''}".rstrip()
+                    render_step_summary(
+                        step=event.get("step"),
+                        action=event.get("action"),
+                        reward=event.get("reward"),
+                        pos=event.get("agent_position"),
+                        reason=event.get("llm_reason") or "",
+                        intent=event.get("llm_intent") or "",
+                    )
                 )
                 return
             if event_type == "run_failed":
-                self._log(f"Run failed: {event.get('error')}")
+                self._set_status("Run failed")
+                self._log(render_error_line("run_failed", event.get("error")))
                 return
             if event_type == "run_cancelled":
-                self._log(f"Run stopped after {event.get('steps')} steps")
+                self._set_status("Stopping...", busy=True)
+                self._log(render_structured_event("run_cancelled", steps=event.get("steps")))
                 return
             if event_type == "run_finished":
                 self._log(
-                    f"Run summary steps={event.get('steps')} reward={event.get('total_reward')}"
+                    render_structured_event(
+                        "run_summary",
+                        steps=event.get("steps"),
+                        total_reward=event.get("total_reward"),
+                    )
                 )
 
         def _stop_active_run(self, *, silent: bool = False) -> None:
             if self._active_cancel_event is None:
+                if self._keyboard_child_active():
+                    if not silent:
+                        self._set_status("Keyboard run active", busy=True)
+                        self._log(
+                            "Keyboard run is controlled by the pygame window. Use Esc or close the window."
+                        )
+                    return
                 if not silent:
                     self._log("No policy is running.")
                 return
             self._active_cancel_event.set()
-            if self._manual_policy is not None:
-                self._manual_policy.cancel()
             if not silent:
-                self._set_status("Stopping...")
+                self._set_status("Stopping...", busy=True)
                 self._log("Run stopped")
-            self._manual_policy = None
             self._focus_input()
 
         def _clear_active_run(self) -> None:
             self._active_cancel_event = None
             self._active_worker = None
-            self._manual_policy = None
-            self._pending_policy_override = None
+
+        def _keyboard_child_active(self) -> bool:
+            return self._active_worker is not None and self._active_cancel_event is None
 
         def _set_env_panel(self, task: TaskSpec, resolved: ResolvedEnvSpec) -> None:
-            scene_text = "custom scene" if resolved.scene is not None else "stock MiniGrid env"
-            content = "\n".join(
-                [
-                    f"Prompt: {task.prompt}",
-                    f"Template: {resolved.template}",
-                    f"Env: {resolved.env_id}",
-                    f"Mode: {scene_text}",
-                    f"Mission: {task.mission}",
-                ]
+            self.query_one("#env-panel", Static).update(
+                render_environment_panel_text(task, resolved)
             )
-            self.query_one("#env-panel", Static).update(_wrap_text(content))
 
         def _set_artifact_panel(
             self,
@@ -691,29 +923,31 @@ def run_tui() -> int:
             preview_exists: bool,
             animation_path: str | None = None,
         ) -> None:
-            preview_text = str(save_dir / "preview.png") if preview_exists else "none"
-            content = "\n".join(
-                [
-                    f"Last output: {save_dir}",
-                    f"Preview: {preview_text}",
-                    f"Animation: {animation_path or 'none'}",
-                    f"Trace: {save_dir / 'trace.json'}",
-                ]
+            self.query_one("#artifact-panel", Static).update(
+                render_artifact_panel_text(
+                    save_dir,
+                    preview_exists=preview_exists,
+                    animation_path=animation_path,
+                )
             )
-            self.query_one("#artifact-panel", Static).update(_wrap_text(content))
 
         def _refresh_panels(self) -> None:
-            self.query_one("#config-panel", Static).update(self._config_text())
+            self.query_one("#config-panel", Static).update(render_config_panel_text())
 
-        def _config_text(self) -> str:
-            config = current_llm_config()
-            lines = [f"{key}: {value}" for key, value in config.items()]
-            return _wrap_text("\n".join(lines))
+        def _tick_status_spinner(self) -> None:
+            if not self._status_busy:
+                return
+            self._render_status()
 
-        def _set_status(self, text: str) -> None:
-            self.query_one("#status-panel", Static).update(_wrap_text(text))
+        def _render_status(self) -> None:
+            self.query_one("#status-panel", Static).update(self._status_renderable)
 
-        def _log(self, message: str) -> None:
+        def _set_status(self, text: str, *, busy: bool = False) -> None:
+            self._status_busy = busy
+            self._status_renderable = format_status_message(text, busy=busy)
+            self._render_status()
+
+        def _log(self, message: Any) -> None:
             self.query_one("#command-log", OutputLog).write(message)
 
         def _focus_input(self) -> None:
@@ -736,8 +970,8 @@ def _run_rich_tui() -> int:
     current_resolved: ResolvedEnvSpec | None = None
     artifact_counter = itertools.count(1)
 
-    def log(message: str) -> None:
-        console.print(message)
+    def log(message: Any) -> None:
+        console.print(format_output_message(message))
 
     log(startup_help_text(session_dir))
     while True:
@@ -796,6 +1030,21 @@ def _run_rich_tui() -> int:
             if current_resolved is None:
                 log("No current environment. Generate one first.")
                 continue
+            if command.policy == "keyboard":
+                result, save_dir, stdout, stderr = _run_keyboard_child_process(
+                    current_resolved,
+                    session_dir=session_dir,
+                    artifact_counter=artifact_counter,
+                    llm_provider=_current_provider(),
+                    navigator_model=default_navigator_model(),
+                )
+                if stdout.strip():
+                    log(stdout.rstrip())
+                if stderr.strip():
+                    log(render_error_line("keyboard subprocess stderr", stderr.rstrip()))
+                log(f"artifacts: {save_dir}")
+                log(f"steps: {result['steps']}")
+                continue
             _, save_dir = _run_policy_artifacts(
                 current_resolved,
                 session_dir=session_dir,
@@ -808,38 +1057,6 @@ def _run_rich_tui() -> int:
                 event_callback=_log_rich_runner_event(log),
             )
             log(f"artifacts: {save_dir}")
-
-
-class TUIKeyboardPolicy:
-    """Queue-backed keyboard policy for Textual key events."""
-
-    def __init__(self, cancel_event: Event):
-        self.cancel_event = cancel_event
-        self.actions: queue.Queue[str] = queue.Queue()
-        self.last_reason = "keyboard policy"
-
-    def reset(self, task: dict[str, Any]) -> None:
-        del task
-        self.last_reason = "keyboard reset"
-
-    def enqueue(self, action: str) -> None:
-        self.actions.put(action)
-
-    def cancel(self) -> None:
-        self.cancel_event.set()
-        self.actions.put("done")
-
-    def act(self, obs: Any, info: dict[str, Any] | None = None) -> str:
-        del obs, info
-        while not self.cancel_event.is_set():
-            try:
-                action = self.actions.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            self.last_reason = f"keyboard selected {action}"
-            return action
-        self.last_reason = "keyboard cancelled"
-        return "done"
 
 
 def _generate_artifacts(
@@ -915,7 +1132,7 @@ def _run_policy_artifacts(
 
 
 def _log_rich_runner_event(
-    log: Callable[[str], None],
+    log: Callable[[Any], None],
 ) -> Callable[[dict[str, Any]], None]:
     def callback(event: dict[str, Any]) -> None:
         event_type = event.get("type")
@@ -924,23 +1141,38 @@ def _log_rich_runner_event(
             if isinstance(observation_text, str) and observation_text.strip():
                 log(observation_text)
         if event_type == "remote_call_started":
-            log(f"Waiting for navigator response at step {event.get('step')}")
+            log(render_structured_event("remote_call_started", step=event.get("step")))
         elif event_type == "step_finished":
             log(
-                "step="
-                f"{event.get('step')} action={event.get('action')} "
-                f"reward={event.get('reward')} pos={event.get('agent_position')} "
-                f"reason={event.get('llm_reason') or ''} "
-                f"intent={event.get('llm_intent') or ''}".rstrip()
+                render_step_summary(
+                    step=event.get("step"),
+                    action=event.get("action"),
+                    reward=event.get("reward"),
+                    pos=event.get("agent_position"),
+                    reason=event.get("llm_reason") or "",
+                    intent=event.get("llm_intent") or "",
+                )
             )
         elif event_type == "run_started":
-            log(f"Run started env={event.get('env_id')}")
+            log(
+                render_structured_event(
+                    "run_started",
+                    env=event.get("env_id"),
+                    template=event.get("template"),
+                )
+            )
         elif event_type == "run_finished":
-            log(f"Run finished steps={event.get('steps')} reward={event.get('total_reward')}")
+            log(
+                render_structured_event(
+                    "run_summary",
+                    steps=event.get("steps"),
+                    total_reward=event.get("total_reward"),
+                )
+            )
         elif event_type == "run_failed":
-            log(f"Run failed: {event.get('error')}")
+            log(render_error_line("run_failed", event.get("error")))
         elif event_type == "run_cancelled":
-            log(f"Run stopped after {event.get('steps')} steps")
+            log(render_structured_event("run_cancelled", steps=event.get("steps")))
 
     return callback
 
@@ -988,13 +1220,102 @@ def _format_items(items: list[str], *, line_width: int = 56) -> str:
     return "\n".join(lines)
 
 
-def _wrap_text(text: str, *, width: int = 42) -> str:
-    wrapped_lines = [textwrap.fill(line, width=width) if line else "" for line in text.splitlines()]
-    return "\n".join(wrapped_lines)
-
-
 def _current_provider() -> Literal["openai", "mock"]:
     provider = os.environ.get("INFENV_LLM_PROVIDER", "openai")
     if provider == "mock":
         return "mock"
     return "openai"
+
+
+def _keyboard_run_command(
+    *,
+    save_dir: Path,
+    resolved_env_spec: Path,
+    llm_provider: Literal["openai", "mock"],
+    navigator_model: str,
+) -> list[str]:
+    python_executable = sys.executable or "python"
+    return [
+        python_executable,
+        "-m",
+        "infenv",
+        "run",
+        "--save-dir",
+        str(save_dir),
+        "--resolved-env-spec",
+        str(resolved_env_spec),
+        "--policy",
+        "keyboard",
+        "--llm-provider",
+        llm_provider,
+        "--model",
+        navigator_model,
+        "--no-progress",
+    ]
+
+
+def _run_keyboard_child_process(
+    resolved: ResolvedEnvSpec,
+    *,
+    session_dir: Path,
+    artifact_counter,
+    llm_provider: Literal["openai", "mock"],
+    navigator_model: str,
+) -> tuple[dict[str, Any], Path, str, str]:
+    save_dir = session_dir / f"run_{next(artifact_counter):03d}"
+    save_dir.mkdir(parents=True, exist_ok=True)
+    resolved_env_spec = save_dir / "resolved_env_spec.json"
+    write_json(resolved_env_spec, resolved)
+    command = _keyboard_run_command(
+        save_dir=save_dir,
+        resolved_env_spec=resolved_env_spec,
+        llm_provider=llm_provider,
+        navigator_model=navigator_model,
+    )
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+    stdout = completed.stdout or ""
+    stderr = completed.stderr or ""
+    if completed.returncode != 0:
+        raise RuntimeError(
+            _format_child_process_error(
+                command=command,
+                returncode=completed.returncode,
+                stdout=stdout,
+                stderr=stderr,
+            )
+        )
+    result = _load_run_result(save_dir)
+    return result, save_dir, stdout, stderr
+
+
+def _load_run_result(save_dir: Path) -> dict[str, Any]:
+    result_path = save_dir / "run_result.json"
+    if not result_path.exists():
+        raise FileNotFoundError(f"missing run_result.json in {save_dir}")
+    return json.loads(result_path.read_text(encoding="utf-8"))
+
+
+def _format_child_process_error(
+    *,
+    command: list[str],
+    returncode: int,
+    stdout: str,
+    stderr: str,
+) -> str:
+    lines = [
+        f"keyboard subprocess failed with exit code {returncode}",
+        f"command: {' '.join(command)}",
+    ]
+    if stdout.strip():
+        lines.append("stdout:")
+        lines.append(stdout.rstrip())
+    if stderr.strip():
+        lines.append("stderr:")
+        lines.append(stderr.rstrip())
+    return "\n".join(lines)
