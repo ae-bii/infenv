@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from infenv.compiler import choose_env_id, compile_task
 from infenv.specs import TaskSpec
 
@@ -82,6 +84,48 @@ def test_compile_task_builds_custom_locked_door_scene() -> None:
         obj["type"] == "door" and obj["color"] == "red" and obj["is_locked"] for obj in objects
     )
     assert any(obj["type"] == "goal" for obj in objects)
+
+
+def test_compile_task_builds_composed_door_key_lava_crossing_scene() -> None:
+    task = TaskSpec(
+        prompt="generate a 9x9 env with a door key task and lava crossing",
+        mission="generate a 9x9 env with a door key task and lava crossing",
+        template="custom",
+        width=9,
+        height=9,
+        features=["door_key", "lava_crossing"],
+        use_custom_layout=True,
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.scene is not None
+    assert resolved.scene.width == 9
+    assert resolved.scene.height == 9
+    assert resolved.task.features == ["door_key", "lava_crossing"]
+    assert resolved.task.goal is not None
+    assert resolved.task.goal.kind == "sequence"
+    assert resolved.task.goal.steps[1].kind == "unlock"
+    assert resolved.task.goal.steps[2].object_type == "lava"
+    objects = resolved.scene.model_dump()["objects"]
+    assert any(obj["type"] == "key" for obj in objects)
+    assert any(obj["type"] == "door" and obj["is_locked"] for obj in objects)
+    assert any(obj["type"] == "lava" for obj in objects)
+    assert any(obj["type"] == "goal" for obj in objects)
+
+
+def test_compile_task_rejects_unsupported_composed_scene() -> None:
+    task = TaskSpec(
+        prompt="generate an environment with a maze and locked doors with keys",
+        mission="generate an environment with a maze and locked doors with keys",
+        template="custom",
+        features=["door_key", "maze"],
+        use_custom_layout=True,
+    )
+
+    with pytest.raises(ValueError, match="unsupported composed custom environment"):
+        compile_task(task)
 
 
 def test_compile_task_respects_explicit_dimensions_for_door_key_prompt() -> None:

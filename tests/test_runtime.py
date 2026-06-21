@@ -109,3 +109,29 @@ def test_minigrid_runtime_exposes_custom_locked_door_goal_metadata() -> None:
         assert any(obj["type"] == "goal" for obj in objects)
     finally:
         env.close()
+
+
+def test_minigrid_runtime_supports_composed_door_key_lava_crossing_scene() -> None:
+    task = TaskSpec(
+        prompt="generate a 9x9 env with a door key task and lava crossing",
+        mission="generate a 9x9 env with a door key task and lava crossing",
+        template="custom",
+        width=9,
+        height=9,
+        features=["door_key", "lava_crossing"],
+        use_custom_layout=True,
+    )
+    spec = compile_task(task)
+    env = MiniGridRuntime(spec, obs_mode="text")
+
+    try:
+        _, info = env.reset()
+        objects = info["grid_objects"]
+        assert info["task"]["features"] == ["door_key", "lava_crossing"]
+        assert info["task"]["goal"]["kind"] == "sequence"
+        assert any(obj["type"] == "key" for obj in objects)
+        assert any(obj["type"] == "door" and obj["is_locked"] for obj in objects)
+        assert any(obj["type"] == "lava" for obj in objects)
+        assert any(obj["type"] == "goal" for obj in objects)
+    finally:
+        env.close()

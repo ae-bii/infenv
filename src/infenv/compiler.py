@@ -47,6 +47,15 @@ def compile_task(task: TaskSpec) -> ResolvedEnvSpec:
             }
         )
 
+    if len(_task_features(task)) > 1 and task.template != "custom":
+        task = task.model_copy(
+            update={
+                "template": "custom",
+                "use_custom_layout": True,
+                "custom_layout_hint": task.prompt,
+            }
+        )
+
     if task.template == "custom" or task.use_custom_layout or task.scene is not None:
         scene = task.scene or build_custom_scene(task)
         task = _with_custom_goal_metadata(task)
@@ -128,6 +137,17 @@ def build_custom_scene(task: TaskSpec) -> CustomSceneSpec:
     size = task.size or task.width or task.height or 11
     width = task.width or size
     height = task.height or size
+    features = _task_features(task)
+
+    if len(features) > 1:
+        feature_set = set(features)
+        if feature_set == {"door_key", "lava_crossing"}:
+            return _build_door_key_lava_crossing_scene(width=width, height=height, task=task)
+        raise ValueError(
+            "unsupported composed custom environment: "
+            + " + ".join(features)
+            + ". Supported combinations: door_key + lava_crossing."
+        )
 
     if task.template == "door_key" or (
         "door" in lowered
@@ -220,6 +240,48 @@ def _build_locked_door_scene(
     )
 
 
+def _build_door_key_lava_crossing_scene(
+    *,
+    width: int,
+    height: int,
+    task: TaskSpec,
+) -> CustomSceneSpec:
+    width = max(width, 9)
+    height = max(height, 9)
+    color = task.colors[0] if task.colors else "yellow"
+    door_x = max(4, width // 2)
+    door_y = 2
+    lava_y = max(5, height // 2 + 1)
+    lava_gap_x = min(max(door_x + 2, 6), width - 3)
+
+    objects: list[SceneObjectSpec] = []
+    for y in range(1, height - 1):
+        if y == door_y:
+            continue
+        objects.append(SceneObjectSpec(type="wall", x=door_x, y=y))
+
+    for x in range(door_x + 1, width - 1):
+        if x == lava_gap_x:
+            continue
+        objects.append(SceneObjectSpec(type="lava", x=x, y=lava_y))
+
+    objects.extend(
+        [
+            SceneObjectSpec(type="key", x=2, y=2, color=color),
+            SceneObjectSpec(type="door", x=door_x, y=door_y, color=color, is_locked=True),
+            SceneObjectSpec(type="goal", x=width - 2, y=height - 2),
+        ]
+    )
+    return CustomSceneSpec(
+        width=width,
+        height=height,
+        agent_pos=(1, 1),
+        agent_dir=0,
+        max_steps=max(width * height * 5, 120),
+        objects=objects,
+    )
+
+
 def _build_goal_room_scene(*, width: int, height: int, task: TaskSpec) -> CustomSceneSpec:
     objects: list[SceneObjectSpec] = [
         SceneObjectSpec(type="goal", x=max(width - 2, 1), y=max(height - 2, 1))
@@ -258,6 +320,24 @@ def _build_goal_room_scene(*, width: int, height: int, task: TaskSpec) -> Custom
 
 def _with_custom_goal_metadata(task: TaskSpec) -> TaskSpec:
     lowered = task.prompt.lower()
+    features = _task_features(task)
+    if set(features) == {"door_key", "lava_crossing"}:
+        goal = GoalSpec(
+            kind="sequence",
+            text="Pick up the key, unlock the matching door, cross the lava safely, and reach the goal.",
+            steps=[
+                GoalSpec(kind="pickup", target="key", object_type="key"),
+                GoalSpec(kind="unlock", target="door", object_type="door"),
+                GoalSpec(
+                    kind="avoid",
+                    target="lava crossing",
+                    object_type="lava",
+                    text="Cross the lava safely.",
+                ),
+                GoalSpec(kind="reach_goal", target="goal", object_type="goal"),
+            ],
+        )
+        return task.model_copy(update={"goal": goal})
     if task.template == "door_key" or (
         "door" in lowered
         and "key" in lowered
@@ -336,3 +416,7 @@ def _should_use_custom_layout_for_dimensions(
     size = width
     size_tokens = (f"{size}x{size}", f"S{size}")
     return not any(any(token in env_id for token in size_tokens) for env_id in env_ids)
+
+
+def _task_features(task: TaskSpec) -> list[str]:
+    return [feature for feature in task.features if feature]
