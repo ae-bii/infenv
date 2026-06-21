@@ -8,6 +8,7 @@ from infenv.llm import complete_structured_output
 from infenv.llm import planner_max_attempts
 from infenv.llm import _extract_colors
 from infenv.llm import _extract_command
+from infenv.llm import _infer_scene_features
 from infenv.llm import _extract_object_types
 from infenv.llm import _infer_task_shape
 from infenv.compiler import extract_requested_dimensions
@@ -65,6 +66,7 @@ Return a JSON object with this shape:
   "num_obstacles": 0,
   "colors": [],
   "object_types": [],
+  "features": [],
   "goal": {"kind": "freeform", "text": "<original command>"},
   "requires_navigation": true,
   "use_custom_layout": false,
@@ -140,11 +142,18 @@ def _normalize_task(
 ) -> TaskSpec:
     mission = prompt if force_mission or not task.mission else task.mission
     requested_width, requested_height = extract_requested_dimensions(prompt)
-    updates: dict[str, int | str | None] = {
+    inferred_features = _infer_scene_features(prompt)
+    updates: dict[str, object] = {
         "prompt": prompt,
         "mission": mission,
         "seed": seed,
     }
+    if inferred_features:
+        updates["features"] = inferred_features
+        if len(inferred_features) > 1:
+            updates["template"] = "custom"
+            updates["use_custom_layout"] = True
+            updates["custom_layout_hint"] = prompt
     if requested_width is not None or requested_height is not None:
         if requested_width is not None and requested_height is None:
             requested_height = requested_width
@@ -196,6 +205,7 @@ def _salvage_task_spec(
         "num_obstacles": 0,
         "colors": _extract_colors(command.lower()),
         "object_types": _extract_object_types(command.lower()),
+        "features": _infer_scene_features(command),
         "goal": {"kind": "freeform", "text": command},
         "requires_navigation": True,
         "use_custom_layout": use_custom_layout,

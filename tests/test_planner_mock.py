@@ -33,6 +33,7 @@ def test_mock_environment_planner_preserves_explicit_dimensions() -> None:
     task = planner.plan("Create a 9x9 room with a door and key.", seed=7)
 
     assert task.template == "door_key"
+    assert task.features == ["door_key"]
     assert task.size == 9
     assert task.width == 9
     assert task.height == 9
@@ -216,8 +217,20 @@ def test_planner_maps_locked_door_maze_to_custom_scene() -> None:
     task = planner.plan("generate an environment with a maze and locked doors with keys", seed=4)
 
     assert task.template == "custom"
+    assert task.features == ["door_key", "maze"]
     assert task.use_custom_layout is True
     assert task.seed == 4
+
+
+def test_planner_maps_multiple_objects_prompt_to_fetch() -> None:
+    planner = MockEnvironmentPlanner(MockLLMClient())
+
+    task = planner.plan(
+        "generate an env with multiple objects and the task is to choose the correct one",
+        seed=8,
+    )
+
+    assert task.template == "fetch"
 
 
 def test_planner_maps_requested_item_prompt_to_fetch() -> None:
@@ -226,3 +239,15 @@ def test_planner_maps_requested_item_prompt_to_fetch() -> None:
     task = planner.plan("Create a room where the agent picks up the requested item.", seed=3)
 
     assert task.template == "fetch"
+
+
+def test_planner_maps_door_key_lava_crossing_to_custom_composition() -> None:
+    planner = MockEnvironmentPlanner(MockLLMClient())
+
+    task = planner.plan("generate a 9x9 env with a door key task and lava crossing", seed=9)
+
+    assert task.template == "custom"
+    assert task.features == ["door_key", "lava_crossing"]
+    assert task.use_custom_layout is True
+    assert task.width == 9
+    assert task.height == 9

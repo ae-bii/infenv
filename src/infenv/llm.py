@@ -84,6 +84,7 @@ class StructuredOutputAttempt:
     mode: str
     error: str
     raw_response: str | None = None
+    payload: Any | None = None
     prompt_tier: str | None = None
     prompt_chars: int | None = None
     prompt_tokens: int | None = None
@@ -292,6 +293,7 @@ class MockLLMClient:
             "num_obstacles": 0,
             "colors": _extract_colors(lower_command),
             "object_types": _extract_object_types(lower_command),
+            "features": _infer_scene_features(command),
             "goal": {"kind": "freeform", "text": command},
             "requires_navigation": True,
             "use_custom_layout": use_custom_layout,
@@ -387,6 +389,7 @@ def complete_structured_output(
                 mode=request_mode,
                 error=_format_exception(exc),
                 raw_response=raw_response,
+                payload=payload,
             )
             attempts.append(failure)
             if local_repair is not None:
@@ -801,12 +804,92 @@ def _extract_object_types(text: str) -> list[str]:
     return [obj for obj in object_types if obj in text]
 
 
+def _infer_scene_features(command: str) -> list[str]:
+    text = command.lower()
+    features: list[str] = []
+
+    def add(feature: str) -> None:
+        if feature not in features:
+            features.append(feature)
+
+    if (
+        "door key" in text
+        or "locked door" in text
+        or (
+            "door" in text
+            and "key" in text
+            and any(
+                marker in text
+                for marker in (
+                    "room",
+                    "goal",
+                    "maze",
+                    "lock",
+                    "locked",
+                    "unlock",
+                    "gate",
+                )
+            )
+        )
+    ):
+        add("door_key")
+    if "lava crossing" in text or ("lava" in text and "crossing" in text):
+        add("lava_crossing")
+    elif "lava gap" in text:
+        add("lava_gap")
+    if any(
+        phrase in text
+        for phrase in (
+            "obstructed maze",
+            "blocked maze",
+            "maze with obstacles",
+            "obstacle maze",
+            "blocked path",
+            "obstructed path",
+            "maze",
+        )
+    ):
+        add("maze")
+    if (
+        "fetch" in text
+        or "pick up" in text
+        or "pickup" in text
+        or "target object" in text
+        or "requested object" in text
+        or "requested item" in text
+        or "choose the correct one" in text
+        or "choose the correct object" in text
+        or "select the correct object" in text
+        or "multiple objects" in text
+    ):
+        add("fetch")
+    if any(
+        phrase in text
+        for phrase in (
+            "dynamic obstacle",
+            "moving obstacle",
+            "moving obstacles",
+            "obstacles",
+            "hazards",
+            "distractors",
+        )
+    ):
+        add("obstacles")
+    if "memory" in text:
+        add("memory")
+    return features
+
+
 def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
     text = command.lower()
     env_id = _extract_env_id(text)
     if env_id is not None:
         template = _template_from_env_id(env_id)
         return template, _size_for_template(template), env_id, _difficulty_from_text(text)
+
+    features = _infer_scene_features(command)
+    if len(features) > 1:
+        return "custom", None, None, _difficulty_from_text(text)
 
     if "maze" in text and "door" in text and "key" in text and ("lock" in text or "locked" in text):
         template = "custom"
@@ -898,6 +981,10 @@ def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
         or "requested item" in text
         or "pick up the requested item" in text
         or "pick up the target item" in text
+        or "choose the correct one" in text
+        or "choose the correct object" in text
+        or "select the correct object" in text
+        or "multiple objects" in text
     ):
         template = "fetch"
     else:

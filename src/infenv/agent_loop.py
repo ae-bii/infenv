@@ -137,6 +137,7 @@ def _planner_plan_payload(task, env_id: str | None) -> dict:
         "use_custom_layout": task.use_custom_layout,
         "colors": list(task.colors),
         "object_types": list(task.object_types),
+        "features": list(task.features),
         "goal": goal,
     }
 
@@ -157,5 +158,6 @@ def _planner_plan_markdown_lines(task, env_id: str | None) -> list[str]:
         f"- **requires_navigation**: {task.requires_navigation}",
         f"- **colors**: {', '.join(task.colors) if task.colors else 'none'}",
         f"- **object_types**: {', '.join(task.object_types) if task.object_types else 'none'}",
+        f"- **features**: {', '.join(task.features) if task.features else 'none'}",
         f"- **goal**: {goal_text or 'none'}",
     ]

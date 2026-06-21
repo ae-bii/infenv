@@ -4,6 +4,7 @@ from infenv.llm import StructuredOutputError
 from infenv.llm import complete_structured_output
 from infenv.policies.llm_navigator import NAVIGATOR_SYSTEM_PROMPT
 from infenv.policies.llm_navigator import NavigatorMacroResponse
+from infenv.specs import TaskSpec
 
 
 class RetryingLLM:
@@ -85,6 +86,72 @@ class EmptyResponseLLM:
         raise AssertionError("empty responses should retry schema mode")
 
 
+class InvalidTemplateLLM:
+    def __init__(self):
+        self.text_calls = 0
+
+    def complete_json_raw(self, *, system: str, prompt: str, schema: dict[str, object]) -> str:
+        del system, prompt, schema
+        return """
+{
+  "prompt": "make a room",
+  "mission": "make a room",
+  "backend": "MiniGrid",
+  "template": "NotATemplate",
+  "env_id": null,
+  "seed": 0,
+  "difficulty": 1,
+  "size": null,
+  "width": null,
+  "height": null,
+  "num_rooms": null,
+  "num_objects": null,
+  "num_distractors": 0,
+  "num_obstacles": 0,
+  "colors": [],
+  "object_types": [],
+  "goal": {"kind": "Pickup", "text": "pick it up"},
+  "requires_navigation": true,
+  "use_custom_layout": false,
+  "custom_layout_hint": null
+}
+"""
+
+    def complete_json(
+        self, *, system: str, prompt: str, schema: dict[str, object]
+    ) -> dict[str, object]:
+        del system, prompt, schema
+        raise AssertionError("complete_json should not be called directly")
+
+    def complete_text(self, *, system: str, prompt: str) -> str:
+        del system, prompt
+        self.text_calls += 1
+        return """
+{
+  "prompt": "make a room",
+  "mission": "make a room",
+  "backend": "MiniGrid",
+  "template": "NotATemplate",
+  "env_id": null,
+  "seed": 0,
+  "difficulty": 1,
+  "size": null,
+  "width": null,
+  "height": null,
+  "num_rooms": null,
+  "num_objects": null,
+  "num_distractors": 0,
+  "num_obstacles": 0,
+  "colors": [],
+  "object_types": [],
+  "goal": {"kind": "Pickup", "text": "pick it up"},
+  "requires_navigation": true,
+  "use_custom_layout": false,
+  "custom_layout_hint": null
+}
+"""
+
+
 def test_structured_output_retries_then_succeeds() -> None:
     llm = RetryingLLM()
 
@@ -163,5 +230,29 @@ def test_structured_output_failure_preserves_raw_attempts() -> None:
         assert exc.attempts[1].mode == "repair"
         assert "not json" in exc.raw_response_text()
         assert "NavigatorMacroResponse" in str(exc)
+    else:
+        raise AssertionError("expected StructuredOutputError")
+
+
+def test_structured_output_failure_records_payload() -> None:
+    llm = InvalidTemplateLLM()
+
+    try:
+        complete_structured_output(
+            llm,  # type: ignore[arg-type]
+            component="planner",
+            expected_type="TaskSpec",
+            system="planner",
+            prompt="make a room",
+            schema=TaskSpec.model_json_schema(),
+            validator=TaskSpec.model_validate,
+        )
+    except StructuredOutputError as exc:
+        assert llm.text_calls == 1
+        assert [attempt.mode for attempt in exc.attempts] == ["schema", "repair"]
+        assert exc.attempts[0].payload is not None
+        assert exc.attempts[0].payload["template"] == "NotATemplate"
+        assert exc.attempts[1].payload is not None
+        assert exc.attempts[1].payload["template"] == "NotATemplate"
     else:
         raise AssertionError("expected StructuredOutputError")
