@@ -190,12 +190,14 @@ def render_config_panel_text() -> Text:
 
 def render_environment_panel_text(task: TaskSpec, resolved: ResolvedEnvSpec) -> Text:
     scene_text = "custom scene" if resolved.scene is not None else "stock MiniGrid env"
+    feature_text = ", ".join(task.features) if task.features else "none"
     return render_panel_fields(
         [
             ("Prompt", task.prompt),
             ("Template", resolved.template),
             ("Env", resolved.env_id),
             ("Mode", scene_text),
+            ("Features", feature_text),
             ("Mission", task.mission),
         ],
         label_style="bold magenta",
@@ -454,15 +456,12 @@ def run_tui() -> int:
                 return
             self._push_history(text)
             self._log(f"> {text}")
-            if text.startswith("/"):
-                command = parse_command(
-                    text,
-                    llm_provider=os.environ.get("INFENV_LLM_PROVIDER", "openai"),
-                    model=default_planner_model(),
-                )
-                self._handle_command(command)
+            command = _classify_tui_input(text)
+            if command.action == "generate_environment":
+                prompt, seed = _prepare_generate_request(command.prompt or command.raw_input)
+                self._start_generate(prompt, seed=seed)
                 return
-            self._start_command_worker(text)
+            self._handle_command(command)
 
         def on_option_list_option_selected(self, event: Any) -> None:
             if getattr(event.option_list, "id", "") != "command-options":
@@ -620,47 +619,6 @@ def run_tui() -> int:
                 self._start_run(command.policy or "llm")
                 return
 
-        def _start_command_worker(self, text: str) -> None:
-            self._set_status("Parsing command...", busy=True)
-            self._log("Parsing command...")
-            self.run_worker(
-                lambda: self._command_worker(text),
-                name="command",
-                group="command",
-                thread=True,
-                exclusive=False,
-                exit_on_error=False,
-            )
-
-        def _command_worker(self, text: str) -> None:
-            try:
-                command = parse_command(
-                    text,
-                    llm_provider=os.environ.get("INFENV_LLM_PROVIDER", "openai"),
-                    model=default_planner_model(),
-                )
-                if command.action == "generate_environment":
-                    prompt, seed = _prepare_generate_request(command.prompt or command.raw_input)
-                    task, resolved, save_dir = _generate_artifacts(
-                        prompt,
-                        session_dir=self.session_dir,
-                        artifact_counter=self._artifact_counter,
-                        llm_provider=_current_provider(),
-                        planner_model=default_planner_model(),
-                        seed=seed,
-                        progress_callback=lambda message: self.call_from_thread(self._log, message),
-                    )
-                    self.call_from_thread(self._finish_generate, task, resolved, save_dir)
-                    return
-            except Exception as exc:
-                self.call_from_thread(self._set_status, "Command failed")
-                self.call_from_thread(self._log, f"command failed: {type(exc).__name__}: {exc}")
-                self.call_from_thread(self._focus_input)
-                return
-
-            self.call_from_thread(self._handle_command, command)
-            self.call_from_thread(self._focus_input)
-
         def _start_generate(self, prompt: str, *, seed: int) -> None:
             self._set_status(f"Planning environment seed={seed} for: {prompt}", busy=True)
             self._log(render_structured_event("generate_requested", seed=seed, prompt=prompt))
@@ -705,7 +663,10 @@ def run_tui() -> int:
             self._set_status("Generate complete")
             self._log(
                 render_structured_event(
-                    "generated", template=resolved.template, env=resolved.env_id
+                    "generated",
+                    template=resolved.template,
+                    env=resolved.env_id,
+                    features=", ".join(task.features) if task.features else "none",
                 )
             )
             self._set_env_panel(task, resolved)
@@ -983,11 +944,7 @@ def _run_rich_tui() -> int:
     log(startup_help_text(session_dir))
     while True:
         raw_input = console.input("[bold cyan]infenv> [/]")
-        command = parse_command(
-            raw_input,
-            llm_provider=os.environ.get("INFENV_LLM_PROVIDER", "openai"),
-            model=default_planner_model(),
-        )
+        command = _classify_tui_input(raw_input)
         if command.action in {"show_help", "list_commands"}:
             log("\n".join(command_help_lines()))
             continue
@@ -1194,6 +1151,59 @@ def _prepare_generate_request(text: str) -> tuple[str, int]:
     if prompt == "":
         raise ValueError("generate command is missing an environment description")
     return prompt, explicit_seed if explicit_seed is not None else _random_generate_seed()
+
+
+def _classify_tui_input(text: str) -> HarnessCommand:
+    """Classify TUI input without using the parser model for plain text."""
+
+    stripped = text.strip()
+    if stripped == "":
+        return HarnessCommand(action="unsupported", raw_input=text, reason="empty command")
+    if stripped.startswith("/"):
+        return parse_command(stripped, llm_provider="mock", model=default_planner_model())
+    if _looks_like_plain_text_control_command(stripped):
+        return parse_command(stripped, llm_provider="mock", model=default_planner_model())
+    return HarnessCommand(action="generate_environment", raw_input=text, prompt=stripped)
+
+
+def _looks_like_plain_text_control_command(text: str) -> bool:
+    lowered = text.strip().lower()
+    if lowered == "":
+        return False
+    if lowered in {"help", "quit", "stop", "list", "save config"}:
+        return True
+    if lowered.startswith("list "):
+        return True
+    if lowered.startswith("run "):
+        return True
+    if lowered.startswith("config "):
+        return True
+    if lowered.startswith("use mock") or lowered.startswith("use openai"):
+        return True
+    if any(
+        token in lowered
+        for token in (
+            "api key",
+            "base url",
+            "planner model",
+            "navigator model",
+            "timeout seconds",
+            "timeout_seconds",
+            "provider=",
+            "openai_",
+            "infenv_",
+        )
+    ):
+        return True
+    return lowered in {
+        "left",
+        "right",
+        "forward",
+        "pickup",
+        "drop",
+        "toggle",
+        "done",
+    }
 
 
 def _extract_generate_seed(text: str) -> tuple[str, int | None]:

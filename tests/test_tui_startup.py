@@ -16,6 +16,7 @@ from infenv.artifacts import write_json
 from infenv.specs import ResolvedEnvSpec
 from infenv.specs import TaskSpec
 from infenv.tui import OutputLog
+from infenv.tui import _classify_tui_input
 from infenv.tui import _keyboard_run_command
 from infenv.tui import _run_keyboard_child_process
 from infenv.tui import render_artifact_panel_text
@@ -63,6 +64,58 @@ def test_format_status_message_adds_spinner_prefix_when_busy() -> None:
     assert busy_last.name == "dots"
 
 
+def test_classify_tui_input_defaults_plain_text_to_generate_without_parser(monkeypatch) -> None:
+    def exploding_parse_command(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("plain-text generate should not call parse_command")
+
+    monkeypatch.setattr("infenv.tui.parse_command", exploding_parse_command)
+
+    command = _classify_tui_input(
+        "generate an env with multiple objects and the task is to choose the correct one"
+    )
+
+    assert command.action == "generate_environment"
+    assert (
+        command.prompt
+        == "generate an env with multiple objects and the task is to choose the correct one"
+    )
+
+
+def test_classify_tui_input_routes_plain_text_control_commands_locally() -> None:
+    run_command = _classify_tui_input("run mock on this environment")
+    help_command = _classify_tui_input("help")
+    quit_command = _classify_tui_input("quit")
+    list_command = _classify_tui_input("list envs")
+    config_command = _classify_tui_input("use mock")
+    action_command = _classify_tui_input("right")
+
+    assert run_command.action == "run_policy"
+    assert run_command.policy == "mock"
+    assert help_command.action == "show_help"
+    assert quit_command.action == "quit"
+    assert list_command.action == "list_envs"
+    assert config_command.action == "configure_llm"
+    assert action_command.action == "unsupported"
+
+
+def test_classify_tui_input_uses_parser_for_slash_commands(monkeypatch) -> None:
+    seen: list[str] = []
+    sentinel = object()
+
+    def fake_parse_command(text: str, **kwargs):
+        del kwargs
+        seen.append(text)
+        return sentinel
+
+    monkeypatch.setattr("infenv.tui.parse_command", fake_parse_command)
+
+    result = _classify_tui_input("/help")
+
+    assert seen == ["/help"]
+    assert result is sentinel
+
+
 def test_right_panel_renderers_apply_explicit_colors() -> None:
     task = TaskSpec(
         prompt="build a maze",
@@ -87,7 +140,7 @@ def test_right_panel_renderers_apply_explicit_colors() -> None:
     assert config.plain
     assert (
         environment.plain
-        == "Prompt: build a maze\nTemplate: custom\nEnv: MiniGrid-Custom-v0\nMode: stock MiniGrid env\nMission: reach the goal"
+        == "Prompt: build a maze\nTemplate: custom\nEnv: MiniGrid-Custom-v0\nMode: stock MiniGrid env\nFeatures: none\nMission: reach the goal"
     )
     assert artifact.plain.startswith("Last output: /tmp/infenv-demo")
     assert any("cyan" in str(span.style) for span in config.spans)
