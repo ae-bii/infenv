@@ -39,6 +39,39 @@ from infenv.specs import ResolvedEnvSpec
 from infenv.specs import TaskSpec
 
 
+def startup_help_text(session_dir: Path) -> str:
+    """Return the initial onboarding text shown when the TUI starts."""
+
+    return "\n".join(
+        [
+            "InfEnv ready.",
+            "",
+            "Workflow:",
+            "1. Generate an environment:",
+            "   /generate a door key task with a locked red door, a red key, and a goal behind the door",
+            "",
+            "2. Run a policy:",
+            "   /run llm",
+            "   /run mock",
+            "   /run random",
+            "   /run keyboard",
+            "",
+            "3. List options:",
+            "   /list templates",
+            "   /list envs",
+            "",
+            "4. Configure LLM:",
+            "   /config provider=mock",
+            "   /config provider=openai api_key=...",
+            "",
+            f"Artifacts will be written under: {session_dir}",
+            "",
+            "Keyboard play uses a separate pygame window: W/↑ forward, A/← left, "
+            "D/→ right, Space pickup, E/T toggle, Q/Backspace drop, Enter done, Esc quit.",
+        ]
+    )
+
+
 def run_tui() -> int:
     """Launch the default interactive TUI."""
 
@@ -235,8 +268,7 @@ def run_tui() -> int:
         def on_mount(self) -> None:
             self.session_dir.mkdir(parents=True, exist_ok=True)
             self._set_suggestions_visible(False)
-            self._log("InfEnv TUI ready. Type /help for commands.")
-            self._log("Try /generate an obstructed maze")
+            self._log(startup_help_text(self.session_dir))
             self._focus_input()
 
         def on_input_changed(self, event: Any) -> None:
@@ -533,15 +565,8 @@ def run_tui() -> int:
             self._log(f"Queued run command for policy={policy_name}")
             self._stop_active_run(silent=True)
             cancel_event = Event()
-            policy_override = None
-            if policy_name == "keyboard":
-                self._manual_policy = TUIKeyboardPolicy(cancel_event)
-                policy_override = self._manual_policy
-                self._set_status(
-                    "Keyboard mode: w forward, a left, d right, space pickup, q drop, e toggle, enter done"
-                )
             self._active_cancel_event = cancel_event
-            self._pending_policy_override = policy_override
+            self._pending_policy_override = None
             self._active_worker = self.run_worker(
                 lambda: self._run_worker(policy_name),
                 name="run",
@@ -714,7 +739,7 @@ def _run_rich_tui() -> int:
     def log(message: str) -> None:
         console.print(message)
 
-    log("InfEnv interactive mode. Type /help for commands.")
+    log(startup_help_text(session_dir))
     while True:
         raw_input = console.input("[bold cyan]infenv> [/]")
         command = parse_command(
@@ -871,6 +896,7 @@ def _run_policy_artifacts(
             env=env,
             llm_provider=llm_provider,
             model=navigator_model,
+            cancel_event=cancel_event,
         )
         runner = PolicyRunner(
             env,

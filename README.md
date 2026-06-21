@@ -63,6 +63,7 @@ Other commands:
 - `parse`
 - `compile`
 - `generate`
+- `generate-batch`
 - `run`
 - `replay`
 - `batch`
@@ -73,7 +74,7 @@ Other commands:
 Notes:
 
 - `python -m infenv` with no args prints CLI help instead of launching the TUI.
-- Keyboard policy is currently disabled. Use `llm`, `mock`, `random`, `vision_stub`, or `replay`.
+- Keyboard play uses a separate pygame window. Use it locally with `run --policy keyboard`.
 
 ## Reviewer Demo
 
@@ -82,6 +83,35 @@ UV_CACHE_DIR=.uv-cache uv run python scripts/reviewer_demo.py --llm-provider moc
 ```
 
 This runs a small set of representative tasks, including a direct MiniGrid environment ID, and writes artifacts under `outputs/reviewer_demo/`.
+
+## Workflow
+
+Typical TUI flow:
+
+1. `python -m infenv tui`
+2. `/generate ...` to build a MiniGrid scene
+3. `/run llm`, `/run mock`, `/run random`, or `/run keyboard`
+4. `/stop` to cancel a running policy
+
+Keyboard play example:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv run \
+  --env-id MiniGrid-FourRooms-v0 \
+  --policy keyboard \
+  --save-dir outputs/fourrooms_keyboard
+```
+
+Batch generation example:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv generate-batch \
+  --prompts prompts/challenge_prompts.yaml \
+  --seeds 0 1 2 \
+  --llm-provider mock \
+  --save-dir outputs/generated_batch \
+  --no-progress
+```
 
 ## Artifacts
 

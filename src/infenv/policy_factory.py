@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Event
 from typing import Literal
 
 from infenv.llm import make_llm_client
+from infenv.policies.keyboard_policy import PygameKeyboardPolicy
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
+from infenv.policies.pixel_policy import PixelStubPolicy
 from infenv.policies.random_policy import RandomPolicy
 from infenv.policies.replay_policy import ReplayPolicy
 from infenv.policies.vision_stub import VisionStubPolicy
@@ -20,6 +23,7 @@ def make_policy(
     llm_provider: Literal["openai", "mock"],
     model: str,
     trace_path: Path | None = None,
+    cancel_event: Event | None = None,
 ):
     """Construct one of the supported navigation policies."""
 
@@ -31,10 +35,12 @@ def make_policy(
         if llm_provider == "mock":
             return MockNavigatorPolicy()
         return LLMNavigatorPolicy(make_llm_client(llm_provider, model, role="navigator"))
+    if policy == "keyboard":
+        return PygameKeyboardPolicy(env, cancel_event=cancel_event)
     if policy == "vision_stub":
         return VisionStubPolicy()
-    if policy == "keyboard":
-        raise ValueError("keyboard policy is temporarily disabled")
+    if policy in {"pixel_stub", "controller_stub"}:
+        return PixelStubPolicy()
     if policy == "replay":
         if trace_path is None:
             raise ValueError("replay policy requires trace_path")

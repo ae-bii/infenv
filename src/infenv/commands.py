@@ -67,7 +67,19 @@ class HarnessCommand(BaseModel):
     ]
     raw_input: str
     prompt: str | None = None
-    policy: Literal["llm", "mock", "random", "vision_stub", "replay"] | None = None
+    policy: (
+        Literal[
+            "llm",
+            "mock",
+            "random",
+            "keyboard",
+            "vision_stub",
+            "pixel_stub",
+            "controller_stub",
+            "replay",
+        ]
+        | None
+    ) = None
     target: Literal["current_environment"] | None = None
     config: LLMConfigUpdate | None = None
     reason: str | None = None

@@ -7,6 +7,7 @@ Core code lives in `src/infenv/`. The main harness flow is split across modules 
 - `uv sync`: install project and dev dependencies into the local environment.
 - `UV_CACHE_DIR=.uv-cache uv run python -m infenv --help`: show CLI help.
 - `UV_CACHE_DIR=.uv-cache uv run python -m infenv tui`: launch the TUI.
+- `UV_CACHE_DIR=.uv-cache uv run python -m infenv generate-batch --prompts prompts/challenge_prompts.yaml --seeds 0 1 2 --llm-provider mock --save-dir outputs/generated_batch --no-progress`: generate environments without running a policy.
 - `UV_CACHE_DIR=.uv-cache uv run python -m infenv agent --prompt "..." --save-dir outputs/demo`: run the full planner -> env -> navigator loop.
 - `UV_CACHE_DIR=.uv-cache uv run pytest -q`: run the full test suite.
 - `UV_CACHE_DIR=.uv-cache uv run ty check`: run static type checks.
@@ -39,4 +40,10 @@ Reviewer demo:
 
 ```bash
 UV_CACHE_DIR=.uv-cache uv run python scripts/reviewer_demo.py --llm-provider mock --no-progress
+```
+
+Keyboard play is available for manual local use:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv run --env-id MiniGrid-Empty-8x8-v0 --policy keyboard --save-dir outputs/keyboard_empty
 ```

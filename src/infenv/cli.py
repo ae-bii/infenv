@@ -17,6 +17,7 @@ from infenv.batch import prompt_suite_path, render_summary_table, run_batch
 from infenv.catalog import TEMPLATE_CATALOG, get_template, list_env_ids, list_templates
 from infenv.command_parser import parse_command
 from infenv.compiler import compile_task
+from infenv.generate_batch import run_generate_batch
 from infenv.llm import default_navigator_model
 from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
@@ -190,7 +191,16 @@ def run(
     save_dir: Path,
     env_id: str | None = None,
     resolved_env_spec: Path | None = None,
-    policy: Literal["llm", "mock", "random", "vision_stub", "replay"] = "random",
+    policy: Literal[
+        "llm",
+        "mock",
+        "random",
+        "keyboard",
+        "vision_stub",
+        "pixel_stub",
+        "controller_stub",
+        "replay",
+    ] = "random",
     llm_provider: Literal["openai", "mock"] = "openai",
     model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
@@ -290,7 +300,16 @@ def batch(
     prompts: Path,
     seeds: Annotated[list[int], Parameter(consume_multiple=True)],
     save_dir: Path,
-    policy: Literal["llm", "mock", "random", "vision_stub", "replay"] = "llm",
+    policy: Literal[
+        "llm",
+        "mock",
+        "random",
+        "keyboard",
+        "vision_stub",
+        "pixel_stub",
+        "controller_stub",
+        "replay",
+    ] = "llm",
     llm_provider: Literal["openai", "mock"] = "openai",
     model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
@@ -314,6 +333,35 @@ def batch(
         no_progress=no_progress,
     )
     print(render_summary_table(result))
+    return 0
+
+
+@app.command(name="generate-batch")
+def generate_batch(
+    prompts: Path,
+    seeds: Annotated[list[int], Parameter(consume_multiple=True)],
+    save_dir: Path,
+    llm_provider: Literal["openai", "mock"] = "openai",
+    model: str | None = None,
+    no_progress: bool = False,
+) -> int:
+    """Generate a batch of environment specs without running policies."""
+
+    model = model or default_planner_model()
+    result = run_generate_batch(
+        prompts,
+        seeds,
+        save_dir=save_dir,
+        llm_provider=llm_provider,
+        model=model,
+        no_progress=no_progress,
+    )
+    print(f"generated batch: {result.output_dir}")
+    print(f"prompts: {result.metrics.num_prompts}")
+    print(f"runs: {result.metrics.num_runs}")
+    print(f"planner success: {result.metrics.planner_success_rate:.2%}")
+    print(f"validation success: {result.metrics.validation_success_rate:.2%}")
+    print(f"artifact success: {result.metrics.artifact_success_rate:.2%}")
     return 0
 
 

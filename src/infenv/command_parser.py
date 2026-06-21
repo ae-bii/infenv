@@ -14,7 +14,16 @@ from infenv.llm import complete_structured_output
 from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 
-PolicyName = Literal["llm", "mock", "random", "vision_stub", "replay"]
+PolicyName = Literal[
+    "llm",
+    "mock",
+    "random",
+    "keyboard",
+    "vision_stub",
+    "pixel_stub",
+    "controller_stub",
+    "replay",
+]
 KNOWN_SLASH_COMMANDS = (
     "/generate",
     "/run",
@@ -103,8 +112,10 @@ def command_help_lines() -> list[str]:
         "/run llm",
         "/run mock",
         "/run random",
+        "/run keyboard",
         "/run vision",
-        "/run keyboard (disabled)",
+        "/run pixel_stub",
+        "/run controller_stub",
         "/list",
         "/list envs",
         "/list templates",
@@ -169,8 +180,6 @@ def _heuristic_parse(text: str) -> HarnessCommand:
         return _parse_config_payload(stripped, raw_input=text)
 
     if _looks_like_run_request(lowered):
-        if "keyboard" in lowered:
-            return _unsupported_keyboard_policy(text)
         return HarnessCommand(
             action="run_policy",
             raw_input=text,
@@ -214,11 +223,15 @@ def _parse_run_command(text: str) -> HarnessCommand:
     elif first_token == "random":
         policy = "random"
     elif first_token == "keyboard":
-        return _unsupported_keyboard_policy(text)
+        policy = "keyboard"
     elif first_token == "replay":
         policy = "replay"
     elif first_token == "vision":
         policy = "vision_stub"
+    elif first_token in {"pixel", "pixel_stub"}:
+        policy = "pixel_stub"
+    elif first_token in {"controller", "controller_stub"}:
+        policy = "controller_stub"
     else:
         return HarnessCommand(
             action="unsupported",
@@ -288,8 +301,14 @@ def _extract_policy(text: str) -> PolicyName:
     lowered = text.lower()
     if "random" in lowered:
         return "random"
+    if "keyboard" in lowered:
+        return "keyboard"
     if "vision" in lowered:
         return "vision_stub"
+    if "pixel" in lowered:
+        return "pixel_stub"
+    if "controller" in lowered:
+        return "controller_stub"
     if "mock" in lowered:
         return "mock"
     if "replay" in lowered:
@@ -299,7 +318,16 @@ def _extract_policy(text: str) -> PolicyName:
 
 def _looks_like_run_request(text: str) -> bool:
     return "run" in text and (
-        "policy" in text or "this environment" in text or "current environment" in text
+        "policy" in text
+        or "this environment" in text
+        or "current environment" in text
+        or "keyboard" in text
+        or "vision" in text
+        or "pixel" in text
+        or "controller" in text
+        or "random" in text
+        or "mock" in text
+        or "replay" in text
     )
 
 
@@ -337,16 +365,8 @@ def _unsupported_bare_policy_action(text: str) -> HarnessCommand:
         raw_input=text,
         reason=(
             f"'{action}' is a MiniGrid action, not an environment command. "
-            "Keyboard policy is temporarily disabled; use /run llm, /run mock, or /run random."
+            "Use /run llm, /run mock, /run random, /run keyboard, or /run vision instead."
         ),
-    )
-
-
-def _unsupported_keyboard_policy(text: str) -> HarnessCommand:
-    return HarnessCommand(
-        action="unsupported",
-        raw_input=text,
-        reason="Keyboard policy is temporarily disabled. Use /run llm, /run mock, or /run random.",
     )
 
 

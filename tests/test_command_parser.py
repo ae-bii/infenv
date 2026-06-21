@@ -92,12 +92,11 @@ def test_parse_run_random_policy() -> None:
     assert command.policy == "random"
 
 
-def test_parse_run_keyboard_is_temporarily_disabled() -> None:
+def test_parse_run_keyboard_is_supported() -> None:
     command = parse_command("/run keyboard", llm_provider="mock")
 
-    assert command.action == "unsupported"
-    assert command.reason is not None
-    assert "Keyboard policy is temporarily disabled" in command.reason
+    assert command.action == "run_policy"
+    assert command.policy == "keyboard"
 
 
 def test_command_help_and_suggestions_include_core_commands() -> None:
@@ -105,14 +104,14 @@ def test_command_help_and_suggestions_include_core_commands() -> None:
     suggestions = slash_command_suggestions()
 
     assert "/help" in lines
-    assert "/run keyboard (disabled)" in lines
+    assert "/run keyboard" in lines
     assert (
         "/config timeout_seconds=20 planner_timeout_seconds=45 navigator_timeout_seconds=20"
         in lines
     )
     assert "/list envs" in suggestions
     assert "/stop" in suggestions
-    assert "/run keyboard" not in suggestions
+    assert "/run keyboard" in suggestions
 
 
 class ExplodingLLM:

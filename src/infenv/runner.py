@@ -102,9 +102,10 @@ class PolicyRunner:
                 if self._is_cancelled():
                     cancelled = True
                     break
+                policy_info = self._policy_info(info)
                 observation_text = make_text_observation(
                     obs,
-                    info,
+                    policy_info,
                     last_action=last_action,
                     last_reward=last_reward,
                     step=step,
@@ -112,13 +113,13 @@ class PolicyRunner:
 
                 needs_remote_call = False
                 if hasattr(self.policy, "needs_remote_call"):
-                    needs_remote_call = bool(self.policy.needs_remote_call(info))
+                    needs_remote_call = bool(self.policy.needs_remote_call(policy_info))
                 self._emit_event(
                     {
                         "type": "step_started",
                         "step": step,
-                        "agent_position": info.get("agent_position"),
-                        "inventory": list(info.get("inventory", [])),
+                        "agent_position": policy_info.get("agent_position"),
+                        "inventory": list(policy_info.get("inventory", [])),
                         "observation_text": observation_text,
                     }
                 )
@@ -135,9 +136,9 @@ class PolicyRunner:
                         f"waiting for navigator response ({step + 1}/{self.max_steps})",
                         disable=not self.show_progress,
                     ):
-                        action = self.policy.act(obs, info=info)
+                        action = self.policy.act(obs, info=policy_info)
                 else:
-                    action = self.policy.act(obs, info=info)
+                    action = self.policy.act(obs, info=policy_info)
 
                 if self._is_cancelled():
                     cancelled = True
@@ -161,6 +162,8 @@ class PolicyRunner:
                         "action": action_name(action),
                         "llm_reason": getattr(self.policy, "last_reason", None),
                         "llm_intent": getattr(self.policy, "last_intent", None),
+                        "controller_action": _controller_action_payload(self.policy),
+                        "translated_action": getattr(self.policy, "last_translated_action", None),
                         "reward": float(reward),
                         "terminated": bool(terminated),
                         "truncated": bool(truncated),
@@ -183,6 +186,8 @@ class PolicyRunner:
                         "agent_position": info.get("agent_position"),
                         "llm_reason": getattr(self.policy, "last_reason", None),
                         "llm_intent": getattr(self.policy, "last_intent", None),
+                        "controller_action": _controller_action_payload(self.policy),
+                        "translated_action": getattr(self.policy, "last_translated_action", None),
                     }
                 )
 
@@ -312,6 +317,14 @@ class PolicyRunner:
     def _is_cancelled(self) -> bool:
         return bool(self.cancel_event is not None and self.cancel_event.is_set())
 
+    def _policy_info(self, info: dict[str, Any]) -> dict[str, Any]:
+        policy_info = dict(info)
+        if getattr(self.policy, "requires_pixels", False):
+            frame = self.env.render()
+            if frame is not None:
+                policy_info["rendered_frame"] = frame
+        return policy_info
+
 
 def _json_safe_info(info: dict[str, Any]) -> dict[str, Any]:
     safe: dict[str, Any] = {}
@@ -322,6 +335,21 @@ def _json_safe_info(info: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             safe[key] = str(value)
     return safe
+
+
+def _controller_action_payload(policy: Any) -> dict[str, Any] | None:
+    controller_action = getattr(policy, "last_controller_action", None)
+    if controller_action is None:
+        return None
+    model_dump = getattr(controller_action, "model_dump", None)
+    if callable(model_dump):
+        try:
+            return model_dump(mode="json")
+        except TypeError:
+            return model_dump()
+    if isinstance(controller_action, dict):
+        return controller_action
+    return {"value": str(controller_action)}
 
 
 def _policy_macro_trace(policy) -> list[dict[str, Any]]:

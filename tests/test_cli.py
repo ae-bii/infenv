@@ -169,3 +169,11 @@ def test_tui_command_exists(capsys) -> None:
 
     assert exit_code == 0
     assert "Launch the full-screen interactive harness." in output
+
+
+def test_generate_batch_command_exists(capsys) -> None:
+    exit_code = main(["generate-batch", "--help"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "generate a batch of environment specs" in output.lower()
