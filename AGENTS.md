@@ -5,7 +5,8 @@ Core code lives in `src/infenv/`. The main harness flow is split across modules 
 
 ## Build, Test, and Development Commands
 - `uv sync`: install project and dev dependencies into the local environment.
-- `UV_CACHE_DIR=.uv-cache uv run python -m infenv`: launch the default TUI locally.
+- `UV_CACHE_DIR=.uv-cache uv run python -m infenv --help`: show CLI help.
+- `UV_CACHE_DIR=.uv-cache uv run python -m infenv tui`: launch the TUI.
 - `UV_CACHE_DIR=.uv-cache uv run python -m infenv agent --prompt "..." --save-dir outputs/demo`: run the full planner -> env -> navigator loop.
 - `UV_CACHE_DIR=.uv-cache uv run pytest -q`: run the full test suite.
 - `UV_CACHE_DIR=.uv-cache uv run ty check`: run static type checks.
@@ -22,3 +23,20 @@ Recent history uses short imperative commit messages such as `Add custom MiniGri
 
 ## Security & Configuration Tips
 Configuration is loaded from `.env`. Keep secrets such as `OPENAI_API_KEY` out of git. Use `mock` mode for offline tests and demos. Prefer `UV_CACHE_DIR=.uv-cache` so local cache writes stay inside the repository workspace.
+
+## Demo Commands
+Codex-safe offline demo:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
+  --prompt "make a door key task with a locked red door, a red key, and a goal behind the door. Navigate to the goal." \
+  --llm-provider mock \
+  --save-dir outputs/mock_demo \
+  --no-progress
+```
+
+Reviewer demo:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python scripts/reviewer_demo.py --llm-provider mock --no-progress
+```
