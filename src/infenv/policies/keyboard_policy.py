@@ -51,6 +51,7 @@ class PygameKeyboardPolicy:
         self._font = None
         self._clock = self._pygame.time.Clock()
         self._frame_size: tuple[int, int] | None = None
+        self._closed = False
         self.cancelled = False
         self.last_reason = "keyboard policy"
         self.last_translated_action: str | None = None
@@ -63,6 +64,7 @@ class PygameKeyboardPolicy:
         self.last_translated_action = None
         self.last_controller_action = None
         self.cancelled = False
+        self._closed = False
 
     def cancel(self) -> None:
         self.cancel_event.set()
@@ -86,6 +88,7 @@ class PygameKeyboardPolicy:
                 self.cancelled = True
                 self.last_reason = "keyboard cancelled"
                 self.last_translated_action = "done"
+                self.close()
                 return "done"
 
             for event in self._pygame.event.get():
@@ -93,6 +96,7 @@ class PygameKeyboardPolicy:
                     self.cancel()
                     self.last_reason = "keyboard window closed"
                     self.last_translated_action = "done"
+                    self.close()
                     return "done"
                 if event.type != self._pygame.KEYDOWN:
                     continue
@@ -105,10 +109,33 @@ class PygameKeyboardPolicy:
                 else:
                     self.last_reason = f"keyboard selected {action}"
                 self.last_translated_action = action
+                if action == "done":
+                    self.close()
                 return action
 
             self._draw_frame(frame_array, info)
             self._clock.tick(self.fps)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        display = getattr(self._pygame, "display", None)
+        quit_display = getattr(display, "quit", None)
+        if callable(quit_display):
+            try:
+                quit_display()
+            except Exception:
+                pass
+        quit_pygame = getattr(self._pygame, "quit", None)
+        if callable(quit_pygame):
+            try:
+                quit_pygame()
+            except Exception:
+                pass
+        self._screen = None
+        self._font = None
+        self._frame_size = None
 
     def _ensure_window(self, frame: np.ndarray, info: dict[str, Any]) -> None:
         if self._screen is not None and self._frame_size == (frame.shape[1], frame.shape[0]):

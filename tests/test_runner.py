@@ -61,6 +61,7 @@ class DummyPolicy:
     def __init__(self):
         self.last_reason = "dummy"
         self.reset_payload = None
+        self.close_called = False
 
     def reset(self, task):
         self.reset_payload = task
@@ -68,6 +69,9 @@ class DummyPolicy:
     def act(self, obs, info=None):
         del obs, info
         return "forward"
+
+    def close(self):
+        self.close_called = True
 
 
 class NonTerminatingEnv(DummyEnv):
@@ -93,6 +97,7 @@ class NonTerminatingEnv(DummyEnv):
 class FailingPolicy:
     def __init__(self):
         self.last_reason = None
+        self.close_called = False
 
     def reset(self, task):
         del task
@@ -120,6 +125,9 @@ class FailingPolicy:
             ],
         )
 
+    def close(self):
+        self.close_called = True
+
 
 def test_policy_runner_writes_trace_and_summary(tmp_path: Path) -> None:
     env = DummyEnv()
@@ -130,6 +138,7 @@ def test_policy_runner_writes_trace_and_summary(tmp_path: Path) -> None:
 
     assert result["success"] is True
     assert result["steps"] == 1
+    assert policy.close_called is True
     assert result["trace"][0]["action"] == "forward"
     assert "navigator_plan" not in result
     assert (tmp_path / "trace.json").exists()
@@ -176,6 +185,7 @@ def test_policy_runner_writes_failure_artifacts(tmp_path: Path) -> None:
     with pytest.raises(StructuredOutputError):
         runner.run()
 
+    assert policy.close_called is True
     assert (tmp_path / "trace.json").exists()
     assert (tmp_path / "run_result.json").exists()
     assert (tmp_path / "summary.md").exists()
@@ -234,6 +244,7 @@ def test_policy_runner_cancelled_before_first_step_writes_partial_artifacts(
     assert result["cancelled"] is True
     assert result["success"] is False
     assert result["steps"] == 0
+    assert policy.close_called is True
     assert env.step_calls == 0
     assert (tmp_path / "trace.json").exists()
     assert (tmp_path / "run_result.json").exists()
@@ -266,5 +277,6 @@ def test_policy_runner_cancelled_after_one_step_writes_partial_artifacts(
     assert result["cancelled"] is True
     assert result["success"] is False
     assert result["steps"] == 1
+    assert policy.close_called is True
     assert env.step_calls == 1
     assert (tmp_path / "run_result.json").exists()

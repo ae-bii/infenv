@@ -54,6 +54,12 @@ class PolicyRunner:
         if self.save_dir is not None:
             ensure_dir(self.save_dir)
 
+        try:
+            return self._run_impl()
+        finally:
+            self._close_policy()
+
+    def _run_impl(self) -> dict[str, Any]:
         obs, info = self.env.reset()
         self.policy.reset(
             {
@@ -295,7 +301,6 @@ class PolicyRunner:
                     prefix="navigator",
                     error=failure_error,
                 )
-
         if failure_error is not None:
             raise failure_error
         self._emit_event(
@@ -313,6 +318,15 @@ class PolicyRunner:
         if self.event_callback is None:
             return
         self.event_callback(event)
+
+    def _close_policy(self) -> None:
+        close = getattr(self.policy, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception:
+            pass
 
     def _is_cancelled(self) -> bool:
         return bool(self.cancel_event is not None and self.cancel_event.is_set())

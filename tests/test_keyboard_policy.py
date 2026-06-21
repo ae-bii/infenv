@@ -72,10 +72,13 @@ class FakePygame:
         self.events: list[FakeEvent] = []
         self.caption = ""
         self.mode = None
+        self.quit_called = False
+        self.display_quit_called = False
 
         self.display = SimpleNamespace(
             set_mode=self._set_mode,
             set_caption=self._set_caption,
+            quit=self._display_quit,
             flip=lambda: None,
         )
         self.Surface = lambda size: FakeSurface(size)
@@ -88,6 +91,9 @@ class FakePygame:
     def init(self) -> None:
         return None
 
+    def quit(self) -> None:
+        self.quit_called = True
+
     def _set_mode(self, size: tuple[int, int]) -> FakeSurface:
         self.mode = size
         return FakeSurface(size)
@@ -99,6 +105,9 @@ class FakePygame:
         events = list(self.events)
         self.events.clear()
         return events
+
+    def _display_quit(self) -> None:
+        self.display_quit_called = True
 
     def push_key(self, key: int) -> None:
         self.events.append(FakeEvent(self.KEYDOWN, key))
@@ -143,6 +152,8 @@ def test_keyboard_policy_key_mapping(monkeypatch) -> None:
         fake_pygame.push_key(key)
         assert policy.act(None, info={"rendered_frame": env.render()}) == expected_action
 
+    assert fake_pygame.quit_called is True
+    assert fake_pygame.display_quit_called is True
     assert KEYBOARD_MAP["w"] == "forward"
 
 
@@ -166,3 +177,33 @@ def test_keyboard_policy_escape_cancels(monkeypatch) -> None:
 
     assert policy.act(None, info={"rendered_frame": env.render()}) == "done"
     assert policy.cancelled is True
+    assert fake_pygame.quit_called is True
+    assert fake_pygame.display_quit_called is True
+
+
+def test_keyboard_policy_window_close_cancels(monkeypatch) -> None:
+    fake_pygame = FakePygame()
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+
+    env = DummyEnv()
+    policy = PygameKeyboardPolicy(env, scale=1)
+    fake_pygame.push_quit()
+
+    assert policy.act(None, info={"rendered_frame": env.render()}) == "done"
+    assert policy.cancelled is True
+    assert fake_pygame.quit_called is True
+    assert fake_pygame.display_quit_called is True
+
+
+def test_keyboard_policy_close_is_idempotent(monkeypatch) -> None:
+    fake_pygame = FakePygame()
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+
+    env = DummyEnv()
+    policy = PygameKeyboardPolicy(env, scale=1)
+
+    policy.close()
+    policy.close()
+
+    assert fake_pygame.quit_called is True
+    assert fake_pygame.display_quit_called is True
