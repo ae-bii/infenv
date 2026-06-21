@@ -13,7 +13,6 @@ MiniGrid is the game engine. InfEnv supplies the agent harness around it.
 ## Install
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv sync
 UV_CACHE_DIR=.uv-cache uv sync --extra llm
 ```
 
@@ -60,21 +59,25 @@ python -m infenv agent --prompt "..."
 Other commands:
 
 - `tui`
-- `parse`
-- `compile`
 - `generate`
 - `generate-batch`
 - `run`
 - `replay`
 - `batch`
-- `validate-agent`
 - `list-templates`
 - `list-envs`
 
 Notes:
 
 - `python -m infenv` with no args prints CLI help instead of launching the TUI.
+- `batch` accepts non-interactive policies only: `llm`, `mock`, `random`, and `pixel_stub`. `vision_stub` and `controller_stub` remain aliases.
 - Keyboard play uses a separate pygame window. Use it locally with `run --policy keyboard`.
+
+Dev commands:
+
+- `parse-command`
+- `compile`
+- `validate-agent`
 
 ## Reviewer Demo
 
@@ -90,7 +93,7 @@ Typical TUI flow:
 
 1. `python -m infenv tui`
 2. `/generate ...` to build a MiniGrid scene
-3. `/run llm`, `/run mock`, `/run random`, or `/run keyboard`
+3. `/run llm`, `/run mock`, `/run random`, `/run pixel_stub`, or `/run keyboard`
 4. `/stop` to cancel a running policy
 
 Keyboard play example:

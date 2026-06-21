@@ -3,13 +3,18 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from infenv.cli import _normalize_env_prompt
 from infenv.cli import main
+from infenv.specs import ResolvedEnvSpec
+from infenv.specs import TaskSpec
 
 
 def test_cli_parse_compile_and_generate(tmp_path: Path, capsys) -> None:
     parse_exit = main(
         [
-            "parse",
+            "parse-command",
             "--prompt",
             "/generate make a door key task and navigate to the goal",
             "--llm-provider",
@@ -74,6 +79,101 @@ def test_cli_parse_compile_and_generate(tmp_path: Path, capsys) -> None:
     assert "generated:" in custom_output
     assert custom_payload["template"] == "custom"
     assert custom_payload["scene"] is not None
+
+
+def test_explicit_cli_commands_bypass_command_parser(monkeypatch, tmp_path: Path, capsys) -> None:
+    def exploding_parse_command(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("explicit CLI commands should not call parse_command")
+
+    class FakePlanner:
+        def plan(self, prompt: str, *, seed: int):
+            assert prompt == "make a door key task and navigate to the goal"
+            del seed
+            return TaskSpec(prompt=prompt, mission=prompt, template="empty")
+
+    def fake_agent_run(self, config, *, save_dir):
+        assert config.prompt == "make a door key task and navigate to the goal"
+        save_dir.mkdir(parents=True, exist_ok=True)
+        task = TaskSpec(prompt=config.prompt, mission=config.prompt, template="empty")
+        resolved = ResolvedEnvSpec(
+            template="empty",
+            mission=config.prompt,
+            seed=config.seed,
+            task=task,
+            env_id="MiniGrid-Empty-5x5-v0",
+            kwargs={},
+        )
+        return {
+            "task": task.model_dump(mode="json"),
+            "resolved": resolved.model_dump(mode="json"),
+            "run": {"steps": 0, "total_reward": 0.0},
+        }
+
+    monkeypatch.setattr("infenv.cli.parse_command", exploding_parse_command)
+    monkeypatch.setattr("infenv.cli.AgentHarness.run", fake_agent_run)
+    monkeypatch.setattr(
+        "infenv.cli._plan_task",
+        lambda prompt, **kwargs: FakePlanner().plan(prompt, seed=kwargs["seed"]),
+    )
+    monkeypatch.setattr("infenv.cli.make_planner", lambda *args, **kwargs: FakePlanner())
+
+    agent_dir = tmp_path / "agent"
+    agent_exit = main(
+        [
+            "agent",
+            "--prompt",
+            "/generate make a door key task and navigate to the goal",
+            "--llm-provider",
+            "mock",
+            "--save-dir",
+            str(agent_dir),
+            "--no-progress",
+        ]
+    )
+    agent_output = capsys.readouterr().out
+    assert agent_exit == 0
+    assert "done:" in agent_output
+
+    compile_exit = main(
+        [
+            "compile",
+            "--prompt",
+            "/generate make a door key task and navigate to the goal",
+            "--llm-provider",
+            "mock",
+            "--json-output",
+        ]
+    )
+    compile_payload = json.loads(capsys.readouterr().out)
+    assert compile_exit == 0
+    assert compile_payload["template"] == "empty"
+
+    monkeypatch.setattr("infenv.cli.make_llm_client", lambda *args, **kwargs: object())
+    monkeypatch.setattr("infenv.cli.make_planner", lambda *args, **kwargs: FakePlanner())
+
+    generate_dir = tmp_path / "generate"
+    generate_exit = main(
+        [
+            "generate",
+            "--prompt",
+            "/generate make a door key task and navigate to the goal",
+            "--llm-provider",
+            "mock",
+            "--save-dir",
+            str(generate_dir),
+        ]
+    )
+    generate_output = capsys.readouterr().out
+    assert generate_exit == 0
+    assert "generated:" in generate_output
+    assert (generate_dir / "resolved_env_spec.json").exists()
+
+
+def test_normalize_env_prompt_strips_generate_prefix() -> None:
+    assert _normalize_env_prompt("   /generate  make a door key task   ") == "make a door key task"
+    with pytest.raises(ValueError):
+        _normalize_env_prompt("   /generate   ")
 
 
 def test_cli_run_replay_and_lookup_commands(tmp_path: Path, capsys) -> None:

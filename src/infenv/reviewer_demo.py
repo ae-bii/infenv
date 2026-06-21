@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Literal
+from typing import cast
 
 from infenv.agent_loop import AgentHarness
 from infenv.artifacts import write_json
@@ -97,7 +99,7 @@ def _run_prompt_demo(
     *,
     name: str,
     prompt: str,
-    provider: str,
+    provider: Literal["openai", "mock"],
     model: str,
     output_dir: Path,
     no_progress: bool,
@@ -170,10 +172,10 @@ def _summarize_run(
     result: dict[str, object],
     output_dir: Path,
 ) -> dict[str, object]:
-    resolved = result["resolved"]
-    run = result["run"]
-    env_id = resolved["env_id"] if isinstance(resolved, dict) else None
-    steps = int(run["steps"]) if isinstance(run, dict) else 0
+    resolved = cast(dict[str, object], result["resolved"])
+    run = cast(dict[str, object], result["run"])
+    env_id = resolved.get("env_id")
+    steps = int(cast(int, run["steps"]))
     preview_path = output_dir / "preview.png"
     ok = (
         steps > 0

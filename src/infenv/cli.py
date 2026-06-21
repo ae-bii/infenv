@@ -13,7 +13,8 @@ from cyclopts import Parameter
 
 from infenv.agent_loop import AgentHarness
 from infenv.artifacts import save_frame, write_json, write_text
-from infenv.batch import prompt_suite_path, render_summary_table, run_batch
+from infenv.batch import BatchPolicyName
+from infenv.batch import render_summary_table, run_batch
 from infenv.catalog import TEMPLATE_CATALOG, get_template, list_env_ids, list_templates
 from infenv.command_parser import parse_command
 from infenv.compiler import compile_task
@@ -48,18 +49,10 @@ def agent(
 ) -> int:
     """Run the full planner -> env -> navigator harness."""
 
-    parsed = parse_command(
-        prompt,
-        llm_provider=llm_provider,
-        model=planner_model or default_planner_model(),
-    )
-    if parsed.action != "generate_environment" or parsed.prompt is None:
-        raise ValueError(parsed.reason or "agent requires an environment prompt")
-
     planner_model = planner_model or default_planner_model()
     navigator_model = navigator_model or default_navigator_model()
     config = AgentRunConfig(
-        prompt=parsed.prompt,
+        prompt=_normalize_env_prompt(prompt),
         seed=seed,
         llm_provider=llm_provider,
         planner_model=planner_model,
@@ -80,8 +73,8 @@ def agent(
     return 0
 
 
-@app.command
-def parse(
+@app.command(name="parse-command")
+def parse_command_cli(
     prompt: str,
     llm_provider: Literal["openai", "mock"] = "openai",
     model: str | None = None,
@@ -113,15 +106,9 @@ def compile_command(
 ) -> int:
     """Compile a text command into a concrete MiniGrid env spec."""
 
-    parsed = parse_command(
-        prompt,
-        llm_provider=llm_provider,
-        model=planner_model or default_planner_model(),
-    )
-    if parsed.action != "generate_environment" or parsed.prompt is None:
-        raise ValueError(parsed.reason or "compile requires an environment prompt")
+    normalized_prompt = _normalize_env_prompt(prompt)
     task = _plan_task(
-        parsed.prompt,
+        normalized_prompt,
         seed=seed,
         llm_provider=llm_provider,
         planner_model=planner_model,
@@ -146,22 +133,15 @@ def generate(
 ) -> int:
     """Generate environment artifacts without running navigation."""
 
-    parsed = parse_command(
-        prompt,
-        llm_provider=llm_provider,
-        model=planner_model or default_planner_model(),
-    )
-    if parsed.action != "generate_environment" or parsed.prompt is None:
-        raise ValueError(parsed.reason or "generate requires an environment prompt")
-
     planner_model = planner_model or default_planner_model()
+    normalized_prompt = _normalize_env_prompt(prompt)
     save_dir.mkdir(parents=True, exist_ok=True)
     llm = make_llm_client(llm_provider, planner_model, role="planner")
     planner = make_planner(llm_provider, llm)
-    task = planner.plan(parsed.prompt, seed=seed)
+    task = planner.plan(normalized_prompt, seed=seed)
     resolved = compile_task(task)
 
-    write_text(save_dir / "command.txt", parsed.prompt + "\n")
+    write_text(save_dir / "command.txt", normalized_prompt + "\n")
     write_json(save_dir / "task_spec.json", task)
     write_json(save_dir / "resolved_env_spec.json", resolved)
 
@@ -300,16 +280,7 @@ def batch(
     prompts: Path,
     seeds: Annotated[list[int], Parameter(consume_multiple=True)],
     save_dir: Path,
-    policy: Literal[
-        "llm",
-        "mock",
-        "random",
-        "keyboard",
-        "vision_stub",
-        "pixel_stub",
-        "controller_stub",
-        "replay",
-    ] = "llm",
+    policy: BatchPolicyName = "llm",
     llm_provider: Literal["openai", "mock"] = "openai",
     model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
@@ -362,41 +333,6 @@ def generate_batch(
     print(f"planner success: {result.metrics.planner_success_rate:.2%}")
     print(f"validation success: {result.metrics.validation_success_rate:.2%}")
     print(f"artifact success: {result.metrics.artifact_success_rate:.2%}")
-    return 0
-
-
-@app.command(name="eval-prompts")
-def eval_prompts(
-    save_dir: Path,
-    prompts: Path | None = None,
-    suite: str = "broad-natural",
-    seeds: Annotated[list[int], Parameter(consume_multiple=True)] = [0, 1, 2],
-    llm_provider: Literal["openai", "mock"] = "openai",
-    model: str | None = None,
-    obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
-    max_steps: int = 200,
-    save_frames: bool = False,
-    no_progress: bool = False,
-) -> int:
-    """Run the full agent harness across many prompts and write aggregate reports."""
-
-    model = model or default_planner_model()
-    prompts_path = prompts or prompt_suite_path(suite)
-    result = run_batch(
-        prompts_path,
-        seeds,
-        save_dir=save_dir,
-        policy_name="llm",
-        obs_mode=obs_mode,
-        max_steps=max_steps,
-        llm_provider=llm_provider,
-        model=model,
-        save_frames=save_frames,
-        no_progress=no_progress,
-    )
-    print(render_summary_table(result))
-    print(f"report: {save_dir / 'summary.md'}")
-    print(f"results: {save_dir / 'results.json'}")
     return 0
 
 
@@ -469,6 +405,15 @@ def _plan_task(
     llm = make_llm_client(llm_provider, planner_model, role="planner")
     planner = make_planner(llm_provider, llm)
     return planner.plan(prompt, seed=seed)
+
+
+def _normalize_env_prompt(prompt: str) -> str:
+    prompt = prompt.strip()
+    if prompt.lower().startswith("/generate"):
+        prompt = prompt[len("/generate") :].strip()
+    if prompt == "":
+        raise ValueError("environment prompt cannot be empty")
+    return prompt
 
 
 def _load_resolved_env_spec(

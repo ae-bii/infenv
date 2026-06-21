@@ -7,7 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel
 from pydantic import ConfigDict
 
@@ -20,18 +19,11 @@ from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.progress import track
+from infenv.prompt_suite import PromptCase
+from infenv.prompt_suite import load_prompt_cases
 from infenv.runtime import MiniGridRuntime
 from infenv.specs import ResolvedEnvSpec
 from infenv.validate_agent import ValidationCheck
-
-
-class PromptCase(BaseModel):
-    """One named prompt entry from a generation suite."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    prompt: str
 
 
 class GenerateBatchCaseResult(BaseModel):
@@ -90,7 +82,7 @@ def run_generate_batch(
     """Generate environment specs for a prompt suite without running a policy."""
 
     model = model or default_planner_model()
-    prompt_cases = _load_prompt_cases(prompts_path)
+    prompt_cases = load_prompt_cases(prompts_path)
     output_dir = _make_output_dir(save_dir)
     cases_dir = output_dir / "cases"
     cases_dir.mkdir(parents=True, exist_ok=True)
@@ -295,13 +287,6 @@ def _validate_custom_scene_bounds(resolved: ResolvedEnvSpec) -> list[ValidationC
         )
     )
     return checks
-
-
-def _load_prompt_cases(prompts_path: Path) -> list[PromptCase]:
-    payload = yaml.safe_load(prompts_path.read_text(encoding="utf-8"))
-    if not isinstance(payload, list):
-        raise ValueError(f"expected a list of prompts in {prompts_path}")
-    return [PromptCase.model_validate(item) for item in payload]
 
 
 def _make_output_dir(save_dir: Path | None) -> Path:

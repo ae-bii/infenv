@@ -62,7 +62,7 @@ class HarnessCommand(BaseModel):
         "list_commands",
         "save_config",
         "stop",
-        "exit",
+        "quit",
         "unsupported",
     ]
     raw_input: str

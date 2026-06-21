@@ -10,7 +10,6 @@ from pathlib import Path
 from statistics import fmean
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from infenv.actions import VALID_ACTION_NAMES
@@ -22,18 +21,21 @@ from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.policy_factory import make_policy
 from infenv.progress import track
+from infenv.prompt_suite import PromptCase
+from infenv.prompt_suite import load_prompt_cases
+from infenv.prompt_suite import prompt_suite_path
 from infenv.runtime import MiniGridRuntime
 from infenv.runner import PolicyRunner
 from infenv.specs import AgentRunConfig, ResolvedEnvSpec, TaskSpec
 
-
-class PromptCase(BaseModel):
-    """One named prompt entry from the batch manifest."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    prompt: str
+BatchPolicyName = Literal[
+    "llm",
+    "mock",
+    "random",
+    "pixel_stub",
+    "vision_stub",
+    "controller_stub",
+]
 
 
 class BatchRunResult(BaseModel):
@@ -106,7 +108,7 @@ def run_batch(
     seeds: list[int],
     *,
     save_dir: Path | None = None,
-    policy_name: str = "llm",
+    policy_name: BatchPolicyName = "llm",
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     max_steps: int = 200,
     llm_provider: Literal["openai", "mock"] = "openai",
@@ -117,7 +119,16 @@ def run_batch(
     """Run batch evaluation across prompt cases and seeds."""
 
     model = model or default_planner_model()
-    prompt_cases = _load_prompt_cases(prompts_path)
+    prompt_cases = load_prompt_cases(prompts_path)
+    if policy_name not in {
+        "llm",
+        "mock",
+        "random",
+        "pixel_stub",
+        "vision_stub",
+        "controller_stub",
+    }:
+        raise ValueError("batch does not support interactive or replay policies")
     output_dir = _make_output_dir(save_dir)
     runs_dir = output_dir / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -163,20 +174,6 @@ def run_batch(
     return result
 
 
-def prompt_suite_path(name: str) -> Path:
-    """Resolve a built-in prompt suite by name."""
-
-    normalized = name.strip().lower()
-    suites = {
-        "challenge": Path("prompts/challenge_prompts.yaml"),
-        "planner-smoke": Path("prompts/challenge_prompts.yaml"),
-        "broad-natural": Path("prompts/broad_natural_prompts.yaml"),
-    }
-    if normalized not in suites:
-        raise ValueError(f"unknown prompt suite: {name}")
-    return suites[normalized]
-
-
 def render_summary_table(result: BatchResult) -> str:
     """Render a compact text summary suitable for stdout."""
 
@@ -213,14 +210,6 @@ def render_summary_table(result: BatchResult) -> str:
         for stage, count in sorted(result.metrics.failure_stages.items()):
             lines.append(f"{'':{width}} | {stage}: {count}")
     return "\n".join(lines)
-
-
-def _load_prompt_cases(prompts_path: Path) -> list[PromptCase]:
-    payload = yaml.safe_load(prompts_path.read_text(encoding="utf-8"))
-    if not isinstance(payload, list):
-        msg = f"expected a list of prompts in {prompts_path}"
-        raise ValueError(msg)
-    return [PromptCase.model_validate(item) for item in payload]
 
 
 def _make_output_dir(save_dir: Path | None) -> Path:

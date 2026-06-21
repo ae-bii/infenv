@@ -13,6 +13,11 @@ Core code lives in `src/infenv/`. The main harness flow is split across modules 
 - `UV_CACHE_DIR=.uv-cache uv run ty check`: run static type checks.
 - `UV_CACHE_DIR=.uv-cache uv run ruff format src tests scripts`: format the codebase.
 
+## CLI Surface
+Public commands are `agent`, `generate`, `run`, `batch`, `generate-batch`, `replay`, `tui`, `list-templates`, and `list-envs`.
+Developer helpers are `parse-command`, `compile`, and `validate-agent`.
+`batch` is for non-interactive policies only; `pixel_stub` is canonical and `vision_stub` / `controller_stub` are aliases. Use `run --policy keyboard` for local manual play.
+
 ## Coding Style & Naming Conventions
 Target Python 3.11, use 4-space indentation, and add type hints on public functions and models. Prefer `snake_case` for modules, functions, and variables, and `PascalCase` for classes and Pydantic models. Keep functions small and schema-first where possible. Use `apply_patch` for manual edits. Prefer `rg` for search and avoid destructive git commands unless explicitly requested.
 

@@ -32,7 +32,7 @@ KNOWN_SLASH_COMMANDS = (
     "/list",
     "/help",
     "/stop",
-    "/exit",
+    "/quit",
 )
 KNOWN_CONFIG_KEYS = {
     "provider": "llm_provider",
@@ -113,9 +113,8 @@ def command_help_lines() -> list[str]:
         "/run mock",
         "/run random",
         "/run keyboard",
-        "/run vision",
         "/run pixel_stub",
-        "/run controller_stub",
+        "/run vision",
         "/list",
         "/list envs",
         "/list templates",
@@ -124,7 +123,7 @@ def command_help_lines() -> list[str]:
         "/save-config",
         "/help",
         "/stop",
-        "/exit",
+        "/quit",
     ]
 
 
@@ -142,9 +141,9 @@ def _heuristic_parse(text: str) -> HarnessCommand:
         return HarnessCommand(action="unsupported", raw_input=text, reason="empty command")
 
     if lowered in {"exit", "quit"}:
-        return HarnessCommand(action="exit", raw_input=text)
-    if lowered == "/exit":
-        return HarnessCommand(action="exit", raw_input=text)
+        return HarnessCommand(action="quit", raw_input=text)
+    if lowered in {"/exit", "/quit"}:
+        return HarnessCommand(action="quit", raw_input=text)
     if lowered == "/stop":
         return HarnessCommand(action="stop", raw_input=text)
     if lowered in {"/help", "help"} or "what can i do" in lowered:
@@ -365,7 +364,7 @@ def _unsupported_bare_policy_action(text: str) -> HarnessCommand:
         raw_input=text,
         reason=(
             f"'{action}' is a MiniGrid action, not an environment command. "
-            "Use /run llm, /run mock, /run random, /run keyboard, or /run vision instead."
+            "Use /run llm, /run mock, /run random, /run keyboard, or /run pixel_stub instead."
         ),
     )
 

@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
-from infenv.batch import prompt_suite_path, run_batch
+import pytest
+
+from infenv.batch import BatchPolicyName
+from infenv.batch import run_batch
 from infenv.cli import main
+from infenv.prompt_suite import prompt_suite_path
 
 
 def test_run_batch_writes_aggregate_outputs(tmp_path: Path) -> None:
@@ -109,25 +114,27 @@ def test_prompt_suite_path_resolves_broad_suite() -> None:
     assert path.name == "broad_natural_prompts.yaml"
 
 
-def test_eval_prompts_cli_runs_suite(tmp_path: Path, capsys) -> None:
-    exit_code = main(
-        [
-            "eval-prompts",
-            "--suite",
-            "broad-natural",
-            "--seeds",
-            "0",
-            "--save-dir",
-            str(tmp_path / "eval"),
-            "--llm-provider",
-            "mock",
-            "--no-progress",
-        ]
+@pytest.mark.parametrize("policy_name", ["keyboard", "replay"])
+def test_run_batch_rejects_interactive_policies(tmp_path: Path, policy_name: str) -> None:
+    prompts_path = tmp_path / "prompts.yaml"
+    prompts_path.write_text(
+        "\n".join(
+            [
+                "- name: door_key",
+                '  prompt: "Create a locked room with a red key, a red door, and a goal behind the door. Navigate to the goal."',
+                "",
+            ]
+        ),
+        encoding="utf-8",
     )
-    output = capsys.readouterr().out
 
-    assert exit_code == 0
-    assert "Batch summary" in output
-    assert "report:" in output
-    assert (tmp_path / "eval" / "results.json").exists()
-    assert (tmp_path / "eval" / "summary.md").exists()
+    with pytest.raises(ValueError, match="interactive or replay"):
+        run_batch(
+            prompts_path,
+            [0],
+            save_dir=tmp_path / "batch",
+            policy_name=cast(BatchPolicyName, policy_name),
+            llm_provider="mock",
+            save_frames=False,
+            no_progress=True,
+        )

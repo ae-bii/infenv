@@ -4,9 +4,12 @@ import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from typing import cast
 
 import pytest
 from rich.spinner import Spinner
+from rich.text import Text
 from textual.app import App
 
 from infenv.artifacts import write_json
@@ -27,10 +30,13 @@ from infenv.tui import startup_help_text
 def test_tui_startup_text_mentions_pygame_keyboard_window() -> None:
     text = startup_help_text(Path("outputs/tui_20260620_000000"))
 
-    assert "/generate" in text
-    assert "/run keyboard" in text
-    assert "pygame window" in text
-    assert "Esc / window close stop." in text
+    assert text.plain.startswith("InfEnv ready.")
+    assert "/generate" in text.plain
+    assert "/run keyboard" in text.plain
+    assert "pygame window" in text.plain
+    assert "Esc / window close stop." in text.plain
+    assert any("bright_cyan" in str(span.style) for span in text.spans)
+    assert any("magenta" in str(span.style) for span in text.spans)
 
 
 def test_format_output_message_preserves_plain_text() -> None:
@@ -45,11 +51,13 @@ def test_format_status_message_adds_spinner_prefix_when_busy() -> None:
     busy_first = format_status_message("Parsing command...", busy=True, frame_index=0)
     busy_last = format_status_message("Parsing command...", busy=True, frame_index=3)
 
+    assert isinstance(idle, Text)
     assert idle.plain == "Parsing command..."
     assert idle.spans == []
     assert isinstance(busy_first, Spinner)
     assert isinstance(busy_last, Spinner)
     assert busy_first.name == "dots"
+    assert isinstance(busy_first.text, Text)
     assert busy_first.text.plain == "Parsing command..."
     assert busy_first.style == "bright_cyan"
     assert busy_last.name == "dots"
@@ -122,7 +130,7 @@ def test_output_log_action_copy_uses_selection_and_clipboard() -> None:
         app=SimpleNamespace(copy_to_clipboard=copied.append),
     )
 
-    OutputLog.action_copy(fake_self)
+    OutputLog.action_copy(cast(Any, fake_self))
 
     assert copied == ["selected text"]
 

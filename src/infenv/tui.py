@@ -16,6 +16,7 @@ from threading import Event
 from typing import Any
 from typing import Callable
 from typing import Literal
+from typing import TYPE_CHECKING
 
 from rich.text import Text
 from rich.spinner import Spinner
@@ -41,41 +42,47 @@ from infenv.runtime import MiniGridRuntime
 from infenv.specs import ResolvedEnvSpec
 from infenv.specs import TaskSpec
 
-try:  # pragma: no cover - optional during fallback bootstrapping
+if TYPE_CHECKING:  # pragma: no cover - type-checking only
     from textual.widgets import RichLog as _RichLogBase
-except ModuleNotFoundError:  # pragma: no cover - fallback-only environment
-    _RichLogBase = object  # type: ignore[assignment]
+else:
+    try:  # pragma: no cover - optional during fallback bootstrapping
+        from textual.widgets import RichLog as _RichLogBase
+    except ModuleNotFoundError:  # pragma: no cover - fallback-only environment
+        _RichLogBase = object
 
 
-def startup_help_text(session_dir: Path) -> str:
+def startup_help_text(session_dir: Path) -> Text:
     """Return the initial onboarding text shown when the TUI starts."""
 
-    return "\n".join(
-        [
-            "InfEnv ready.",
-            "",
-            "Workflow:",
-            "1. Generate an environment:",
-            "   /generate a door key task with a locked red door, a red key, and a goal behind the door",
-            "",
-            "2. Run a policy:",
-            "   /run llm",
-            "   /run mock",
-            "   /run random",
-            "   /run keyboard",
-            "",
-            "3. List options:",
-            "   /list templates",
-            "   /list envs",
-            "",
-            "4. Configure LLM:",
-            "   /config provider=mock",
-            "   /config provider=openai api_key=...",
-            "",
-            f"Artifacts will be written under: {session_dir}",
-            "",
-            f"Keyboard play opens a separate pygame window in a child process: {_keyboard_control_hint()}",
-        ]
+    return Text.from_markup(
+        "\n".join(
+            [
+                "[bold bright_cyan]InfEnv ready.[/]",
+                "",
+                "[bold magenta]Workflow:[/]",
+                "[bold white]1. Generate an environment:[/]",
+                "   [bold bright_cyan]/generate[/] a door key task with a locked [red]red[/] door, a [red]red[/] key, and a [green]goal[/] behind the door",
+                "",
+                "[bold white]2. Run a policy:[/]",
+                "   [bold bright_cyan]/run[/] [white]llm[/]",
+                "   [bold bright_cyan]/run[/] [white]mock[/]",
+                "   [bold bright_cyan]/run[/] [white]random[/]",
+                "   [bold bright_cyan]/run[/] [white]keyboard[/]",
+                "",
+                "[bold white]3. List options:[/]",
+                "   [bold bright_cyan]/list[/] [white]templates[/]",
+                "   [bold bright_cyan]/list[/] [white]envs[/]",
+                "",
+                "[bold white]4. Configure LLM:[/]",
+                "   [bold bright_cyan]/config[/] [cyan]provider[/]=[bright_green]mock[/]",
+                "   [bold bright_cyan]/config[/] [cyan]provider[/]=[bright_green]openai[/] [cyan]api_key[/]=[dim]...[/]",
+                "",
+                f"[bold green]Artifacts will be written under:[/] [bright_cyan]{session_dir}[/]",
+                "",
+                "[bold yellow]Keyboard play opens a separate pygame window in a child process:[/] "
+                f"{_keyboard_control_hint()}",
+            ]
+        )
     )
 
 
@@ -599,7 +606,7 @@ def run_tui() -> int:
             if command.action == "stop":
                 self._stop_active_run()
                 return
-            if command.action == "exit":
+            if command.action == "quit":
                 self.exit()
                 return
             if command.action == "unsupported":
@@ -1010,7 +1017,7 @@ def _run_rich_tui() -> int:
         if command.action == "unsupported":
             log(command.reason or "Unsupported command.")
             continue
-        if command.action == "exit":
+        if command.action == "quit":
             return 0
         if command.action == "generate_environment":
             prompt, seed = _prepare_generate_request(command.prompt or command.raw_input)

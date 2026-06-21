@@ -10,12 +10,10 @@ def test_parse_generate_slash_command() -> None:
     assert command.prompt == "make an obstructed maze"
 
 
-def test_parse_unknown_slash_command_is_unsupported() -> None:
+def test_parse_quit_command_returns_quit_action() -> None:
     command = parse_command("/quit", llm_provider="mock")
 
-    assert command.action == "unsupported"
-    assert command.reason is not None
-    assert "Unknown command" in command.reason
+    assert command.action == "quit"
 
 
 def test_parse_list_command_returns_command_list() -> None:
@@ -104,14 +102,19 @@ def test_command_help_and_suggestions_include_core_commands() -> None:
     suggestions = slash_command_suggestions()
 
     assert "/help" in lines
-    assert "/run keyboard" in lines
+    assert "/quit" in lines
+    assert "/exit" not in lines
+    assert "/run pixel_stub" in lines
+    assert "/run vision" in lines
+    assert "/run controller_stub" not in lines
     assert (
         "/config timeout_seconds=20 planner_timeout_seconds=45 navigator_timeout_seconds=20"
         in lines
     )
     assert "/list envs" in suggestions
     assert "/stop" in suggestions
-    assert "/run keyboard" in suggestions
+    assert "/run pixel_stub" in suggestions
+    assert "/quit" in suggestions
 
 
 class ExplodingLLM:
