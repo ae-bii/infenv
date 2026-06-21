@@ -144,6 +144,62 @@ TEMPLATE_CATALOG: dict[str, TemplateInfo] = {
     ),
 }
 
+TEMPLATE_ALIASES: dict[str, tuple[str, ...]] = {
+    "door_key": ("doorkey", "door key", "door-key"),
+    "unlock": ("unlockdoor", "unlock door"),
+    "unlock_pickup": ("unlockpickup", "unlock pickup", "unlock-pickup"),
+    "blocked_unlock_pickup": (
+        "blockedunlockpickup",
+        "blocked unlock pickup",
+        "blocked-unlock-pickup",
+    ),
+    "key_corridor": ("keycorridor", "key corridor"),
+    "locked_room": ("lockedroom", "locked room"),
+    "four_rooms": ("fourrooms", "four rooms", "four-room", "four room"),
+    "multi_room": ("multiroom", "multi room", "many rooms"),
+    "goto_object": (
+        "gotoobject",
+        "go to object",
+        "goto object",
+        "approach object",
+        "reach object",
+    ),
+    "goto_door": ("gotodoor", "go to door", "goto door", "approach the door", "reach the door"),
+    "fetch": (
+        "fetch",
+        "pickupobj",
+        "pickupobject",
+        "pickup object",
+        "pick up object",
+        "pick up the correct one",
+        "pick up the correct object",
+        "choose the correct one",
+        "choose the correct object",
+        "choose the correct item",
+        "select the correct object",
+        "multiple objects",
+        "requested object",
+        "requested item",
+        "target object",
+        "target item",
+    ),
+    "put_near": ("putnear", "put near"),
+    "red_blue_door": ("redbluedoors", "red blue door", "red blue doors", "red-blue-door"),
+    "lava_gap": ("lavagap", "lava gap"),
+    "crossing": ("crossing", "lava crossing", "lava-crossing", "lavatraversing", "lava traversing"),
+    "dynamic_obstacles": (
+        "dynamicobstacles",
+        "dynamic obstacle",
+        "dynamic obstacles",
+        "moving obstacle",
+        "moving obstacles",
+        "moving hazards",
+        "maze with moving hazards",
+    ),
+    "memory": ("memory",),
+    "playground": ("playground",),
+}
+
 
 def list_templates() -> list[str]:
     """Return the sorted template names."""
@@ -190,6 +246,8 @@ def _build_normalized_template_index() -> dict[str, str]:
             index[_normalize_template_token(env_id)] = name
             if env_id.lower().startswith("minigrid-"):
                 index[_normalize_template_token(env_id[len("MiniGrid-") :])] = name
+        for alias in TEMPLATE_ALIASES.get(name, ()):
+            index[_normalize_template_token(alias)] = name
     return index
 
 

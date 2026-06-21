@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+from typing import cast
 
 import pytest
 
@@ -11,7 +13,7 @@ from infenv.config import current_llm_config
 from infenv.config import save_current_config_to_dotenv
 from infenv.llm import default_navigator_model
 from infenv.llm import default_planner_model
-from infenv.specs import AgentRunConfig, GoalSpec, ResolvedEnvSpec, TaskSpec
+from infenv.specs import AgentRunConfig, GoalSpec, ResolvedEnvSpec, SceneObjectSpec, TaskSpec
 
 
 def test_specs_round_trip() -> None:
@@ -42,9 +44,25 @@ def test_task_spec_normalizes_template_aliases() -> None:
     task = TaskSpec(
         prompt="make a door key task",
         mission="make a door key task",
+        template="PickupObj",
+    )
+
+    assert task.template == "fetch"
+
+
+def test_specs_normalize_case_insensitive_enum_values() -> None:
+    goal = GoalSpec(kind=cast(Any, "Pickup"), text="pick it up")
+    scene_object = SceneObjectSpec(type=cast(Any, "Key"), x=1, y=1)
+    task = TaskSpec(
+        prompt="make a room",
+        mission="make a room",
+        backend=cast(Any, "MiniGrid"),
         template="DoorKey",
     )
 
+    assert goal.kind == "pickup"
+    assert scene_object.type == "key"
+    assert task.backend == "minigrid"
     assert task.template == "door_key"
 
 

@@ -31,3 +31,4 @@ def test_normalize_template_accepts_env_id_like_values() -> None:
     assert normalize_template_name("MiniGrid-Empty-6x6-v0") == "empty"
     assert normalize_template_name("Empty-6x6-v0") == "empty"
     assert normalize_template_name("MiniGrid-LavaCrossingS9N1-v0") == "crossing"
+    assert normalize_template_name("PickupObj") == "fetch"

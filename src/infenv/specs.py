@@ -37,6 +37,13 @@ class GoalSpec(BaseModel):
     steps: list["GoalSpec"] = Field(default_factory=list)
     text: str | None = None
 
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _normalize_kind(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
 
 GoalSpec.model_rebuild()
 
@@ -52,6 +59,13 @@ class SceneObjectSpec(BaseModel):
     color: str | None = None
     is_locked: bool = False
     is_open: bool = False
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def _normalize_type(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
 
 class CustomSceneSpec(BaseModel):
@@ -88,16 +102,43 @@ class TaskSpec(BaseModel):
     num_obstacles: int = 0
     colors: list[str] = Field(default_factory=list)
     object_types: list[str] = Field(default_factory=list)
+    features: list[str] = Field(default_factory=list)
     goal: GoalSpec | None = None
     requires_navigation: bool = True
     use_custom_layout: bool = False
     custom_layout_hint: str | None = None
     scene: CustomSceneSpec | None = None
 
+    @field_validator("backend", mode="before")
+    @classmethod
+    def _normalize_backend(cls, value: object) -> object:
+        if isinstance(value, str):
+            return "".join(ch.lower() for ch in value if ch.isalnum())
+        return value
+
     @field_validator("template")
     @classmethod
     def _normalize_template(cls, value: str) -> str:
         return normalize_template_name(value)
+
+    @field_validator("features", mode="before")
+    @classmethod
+    def _normalize_features(cls, value: object) -> object:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            return value
+        normalized: list[object] = []
+        seen: set[str] = set()
+        for item in value:
+            if not isinstance(item, str):
+                normalized.append(item)  # type: ignore[arg-type]
+                continue
+            feature = item.strip().lower().replace(" ", "_").replace("-", "_")
+            if feature and feature not in seen:
+                normalized.append(feature)
+                seen.add(feature)
+        return normalized
 
 
 class ResolvedEnvSpec(BaseModel):
