@@ -110,6 +110,9 @@ def test_openai_client_extracts_nested_json_response_text(
     setattr(module, "OpenAI", DummyOpenAI)
     monkeypatch.setitem(sys.modules, "openai", module)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("INFENV_PLANNER_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("INFENV_NAVIGATOR_TIMEOUT_SECONDS", raising=False)
 
     client = OpenAIClient("gpt-5.5")
     payload = client.complete_json_raw(system="x", prompt="y", schema={"type": "object"})
@@ -138,6 +141,9 @@ def test_openai_client_extracts_nested_text_payload(monkeypatch: pytest.MonkeyPa
     setattr(module, "OpenAI", DummyOpenAI)
     monkeypatch.setitem(sys.modules, "openai", module)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("INFENV_PLANNER_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("INFENV_NAVIGATOR_TIMEOUT_SECONDS", raising=False)
 
     client = OpenAIClient("gpt-5.5")
     payload = client.complete_text(system="x", prompt="y")

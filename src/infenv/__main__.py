@@ -5,10 +5,16 @@ from __future__ import annotations
 import sys
 
 from infenv.cli import main
-from infenv.tui import run_tui
+
+
+def run(argv: list[str] | None = None) -> int:
+    """Run the CLI entry point, defaulting to help when no args are provided."""
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        return main(["--help"])
+    return main(args)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1:
-        raise SystemExit(run_tui())
-    raise SystemExit(main())
+    raise SystemExit(run())

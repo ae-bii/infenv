@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
-from threading import Event
 from pathlib import Path
+from threading import Event
 from typing import Any
 from typing import Callable
 
 from infenv.actions import action_name
-from infenv.artifacts import ensure_dir, save_frame, write_json, write_list_markdown, write_summary
+from infenv.artifacts import (
+    ensure_dir,
+    save_frame,
+    save_gif,
+    save_mp4,
+    write_json,
+    write_list_markdown,
+    write_summary,
+)
 from infenv.llm import StructuredOutputError
 from infenv.llm import write_structured_output_artifacts
 from infenv.observation_text import make_text_observation
@@ -70,15 +78,18 @@ class PolicyRunner:
         terminated = False
         truncated = False
         preview_saved = False
+        preview_path: Path | None = None
         last_action: str | None = None
         last_reward: float | None = None
         failure_error: StructuredOutputError | None = None
         cancelled = False
+        saved_frame_paths: list[Path] = []
 
         if self.save_dir is not None:
             frame = self.env.render()
             if frame is not None:
-                save_frame(self.save_dir / "preview.png", frame)
+                preview_path = self.save_dir / "preview.png"
+                save_frame(preview_path, frame)
                 preview_saved = True
 
         try:
@@ -141,6 +152,7 @@ class PolicyRunner:
                     if frame is not None:
                         frame_path = self.save_dir / "frames" / f"{step:06d}.png"
                         save_frame(frame_path, frame)
+                        saved_frame_paths.append(frame_path)
 
                 trace.append(
                     step_record := {
@@ -217,6 +229,13 @@ class PolicyRunner:
             "template": final_info.get("template"),
             "mission": final_info.get("mission"),
         }
+        animation_paths = _write_animation_artifacts(
+            self.save_dir,
+            preview_path=preview_path,
+            frame_paths=saved_frame_paths,
+        )
+        if animation_paths:
+            result.update(animation_paths)
         macro_trace = _policy_macro_trace(self.policy)
         if macro_trace:
             result["navigator_plan"] = macro_trace
@@ -260,6 +279,8 @@ class PolicyRunner:
                         if cancelled
                         else "completed"
                     ),
+                    "animation_gif": result.get("animation_gif", ""),
+                    "animation_mp4": result.get("animation_mp4", ""),
                     "error": str(failure_error) if failure_error is not None else "",
                 },
             )
@@ -310,6 +331,34 @@ def _policy_macro_trace(policy) -> list[dict[str, Any]]:
         if isinstance(trace, list):
             return trace
     return []
+
+
+def _write_animation_artifacts(
+    save_dir: Path | None,
+    *,
+    preview_path: Path | None,
+    frame_paths: list[Path],
+) -> dict[str, str]:
+    if save_dir is None:
+        return {}
+
+    ordered_paths: list[Path] = []
+    if preview_path is not None and preview_path.exists():
+        ordered_paths.append(preview_path)
+    ordered_paths.extend(frame_paths)
+    if not ordered_paths:
+        return {}
+
+    artifacts: dict[str, str] = {}
+    gif_path = save_dir / "run.gif"
+    if save_gif(gif_path, ordered_paths):
+        artifacts["animation_gif"] = str(gif_path)
+
+    mp4_path = save_dir / "run.mp4"
+    if save_mp4(mp4_path, ordered_paths):
+        artifacts["animation_mp4"] = str(mp4_path)
+
+    return artifacts
 
 
 def _navigator_plan_markdown_lines(macro_trace: list[dict[str, Any]]) -> list[str]:

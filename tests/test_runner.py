@@ -136,6 +136,8 @@ def test_policy_runner_writes_trace_and_summary(tmp_path: Path) -> None:
     assert (tmp_path / "run_result.json").exists()
     assert (tmp_path / "summary.md").exists()
     assert (tmp_path / "preview.png").exists()
+    assert result["animation_gif"].endswith("run.gif")
+    assert (tmp_path / "run.gif").exists()
     assert any((tmp_path / "frames").glob("*.png"))
 
 
@@ -178,6 +180,7 @@ def test_policy_runner_writes_failure_artifacts(tmp_path: Path) -> None:
     assert (tmp_path / "run_result.json").exists()
     assert (tmp_path / "summary.md").exists()
     assert (tmp_path / "preview.png").exists()
+    assert (tmp_path / "run.gif").exists()
     assert (tmp_path / "navigator_error.txt").exists()
     assert (tmp_path / "navigator_error.json").exists()
     assert (tmp_path / "navigator_raw_response.txt").exists()

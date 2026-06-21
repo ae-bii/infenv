@@ -19,7 +19,19 @@ UV_CACHE_DIR=.uv-cache uv sync --extra llm
 
 ## Quick Start
 
-Offline mock mode for tests and reviewer demos:
+Show the CLI command guide:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv --help
+```
+
+Launch the interactive TUI explicitly:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python -m infenv tui
+```
+
+Offline mock mode is intended for smoke tests and reviewer demos. It exercises the harness without making real LLM API calls:
 
 ```bash
 UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
@@ -29,7 +41,7 @@ UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
   --no-progress
 ```
 
-Real LLM mode uses OpenAI by default and fails fast if `OPENAI_API_KEY` is missing:
+OpenAI mode is the real LLM-backed path. It uses the configured OpenAI-compatible endpoint and fails fast if `OPENAI_API_KEY` is missing:
 
 ```bash
 UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
@@ -47,6 +59,7 @@ python -m infenv agent --prompt "..."
 
 Other commands:
 
+- `tui`
 - `parse`
 - `compile`
 - `generate`
@@ -56,6 +69,11 @@ Other commands:
 - `validate-agent`
 - `list-templates`
 - `list-envs`
+
+Notes:
+
+- `python -m infenv` with no args prints CLI help instead of launching the TUI.
+- Keyboard policy is currently disabled. Use `llm`, `mock`, `random`, `vision_stub`, or `replay`.
 
 ## Reviewer Demo
 

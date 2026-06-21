@@ -161,3 +161,11 @@ def test_cli_agent_runs_full_harness(tmp_path: Path, capsys) -> None:
     assert "planner plan:" in output
     assert (save_dir / "trace.json").exists()
     assert (save_dir / "summary.md").exists()
+
+
+def test_tui_command_exists(capsys) -> None:
+    exit_code = main(["tui", "--help"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "Launch the full-screen interactive harness." in output

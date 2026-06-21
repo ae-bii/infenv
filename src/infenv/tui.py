@@ -583,7 +583,11 @@ def run_tui() -> int:
             else:
                 self._set_status("Run complete")
             self._log(f"Run finished steps={result['steps']} reward={result['total_reward']:.2f}")
-            self._set_artifact_panel(save_dir, preview_exists=(save_dir / "preview.png").exists())
+            self._set_artifact_panel(
+                save_dir,
+                preview_exists=(save_dir / "preview.png").exists(),
+                animation_path=result.get("animation_mp4") or result.get("animation_gif"),
+            )
             self._clear_active_run()
             self._focus_input()
 
@@ -655,12 +659,19 @@ def run_tui() -> int:
             )
             self.query_one("#env-panel", Static).update(_wrap_text(content))
 
-        def _set_artifact_panel(self, save_dir: Path, *, preview_exists: bool) -> None:
+        def _set_artifact_panel(
+            self,
+            save_dir: Path,
+            *,
+            preview_exists: bool,
+            animation_path: str | None = None,
+        ) -> None:
             preview_text = str(save_dir / "preview.png") if preview_exists else "none"
             content = "\n".join(
                 [
                     f"Last output: {save_dir}",
                     f"Preview: {preview_text}",
+                    f"Animation: {animation_path or 'none'}",
                     f"Trace: {save_dir / 'trace.json'}",
                 ]
             )

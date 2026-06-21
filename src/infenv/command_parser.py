@@ -104,6 +104,7 @@ def command_help_lines() -> list[str]:
         "/run mock",
         "/run random",
         "/run vision",
+        "/run keyboard (disabled)",
         "/list",
         "/list envs",
         "/list templates",
@@ -119,7 +120,7 @@ def command_help_lines() -> list[str]:
 def slash_command_suggestions() -> list[str]:
     """Return slash command suggestions for the TUI dropdown."""
 
-    return command_help_lines()
+    return [line for line in command_help_lines() if "(disabled)" not in line]
 
 
 def _heuristic_parse(text: str) -> HarnessCommand:

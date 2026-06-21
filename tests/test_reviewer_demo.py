@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-def test_reviewer_demo_script_runs_offline(tmp_path: Path) -> None:
+def test_reviewer_demo_mock_still_passes(tmp_path: Path) -> None:
     completed = subprocess.run(
         [
             sys.executable,

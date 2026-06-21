@@ -105,6 +105,7 @@ def test_command_help_and_suggestions_include_core_commands() -> None:
     suggestions = slash_command_suggestions()
 
     assert "/help" in lines
+    assert "/run keyboard (disabled)" in lines
     assert (
         "/config timeout_seconds=20 planner_timeout_seconds=45 navigator_timeout_seconds=20"
         in lines

@@ -1,26 +1,24 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-Core code lives in `src/infenv/`. Key modules are `parser.py`, `generator.py`, `world.py`, `agent.py`, `verifier.py`, `batch.py`, and `demo.py`. CLI entrypoints are in `cli.py` and `__main__.py`. Tests mirror the runtime surface in `tests/` (for example, `test_parser.py`, `test_validator.py`, `test_demo.py`). Prompt fixtures live in `prompts/`. Reviewer-facing scripts live in `scripts/`. Generated artifacts go under `outputs/` and are usually not source-controlled.
+Core code lives in `src/infenv/`. The main harness flow is split across modules such as `cli.py`, `tui.py`, `agent_loop.py`, `planner.py`, `compiler.py`, `runtime.py`, and `runner.py`. Policy implementations live under `src/infenv/policies/`. Prompt suites and fixtures live in `prompts/`. Tests mirror the runtime surface in `tests/`. Supporting scripts live in `scripts/`. Generated artifacts belong in `outputs/` and should not be treated as source files.
 
 ## Build, Test, and Development Commands
-- `uv sync`: install runtime and dev dependencies into the local environment.
-- `ruff format src tests scripts`: format Python sources.
-- `ty check`: run static type checks across `src` and `tests`.
+- `uv sync`: install project and dev dependencies into the local environment.
+- `UV_CACHE_DIR=.uv-cache uv run python -m infenv`: launch the default TUI locally.
+- `UV_CACHE_DIR=.uv-cache uv run python -m infenv agent --prompt "..." --save-dir outputs/demo`: run the full planner -> env -> navigator loop.
 - `UV_CACHE_DIR=.uv-cache uv run pytest -q`: run the full test suite.
-- `UV_CACHE_DIR=.uv-cache uv run python -m infenv solve --prompt "..." --seed 2`: exercise the CLI locally.
-- `UV_CACHE_DIR=.uv-cache uv run python scripts/run_demo.py`: run the reviewer demo and write `outputs/demo/`.
-
-Use `UV_CACHE_DIR=.uv-cache` in this repository to keep `uv` cache writes inside the workspace.
+- `UV_CACHE_DIR=.uv-cache uv run ty check`: run static type checks.
+- `UV_CACHE_DIR=.uv-cache uv run ruff format src tests scripts`: format the codebase.
 
 ## Coding Style & Naming Conventions
-Target Python 3.11. Use 4-space indentation, type hints, and short docstrings on public functions or models. Follow existing naming: `snake_case` for functions and modules, `PascalCase` for Pydantic models and runtime classes, concise imperative CLI verbs (`generate`, `solve`, `batch`). Keep edits schema-first and reuse existing modules before adding new abstractions.
+Target Python 3.11, use 4-space indentation, and add type hints on public functions and models. Prefer `snake_case` for modules, functions, and variables, and `PascalCase` for classes and Pydantic models. Keep functions small and schema-first where possible. Use `apply_patch` for manual edits. Prefer `rg` for search and avoid destructive git commands unless explicitly requested.
 
 ## Testing Guidelines
-Tests use `pytest`. Add focused tests next to the affected behavior and keep names in the `test_<behavior>.py` / `test_<scenario>()` pattern. When changing parsing, generation, validation, solver, verifier, or demo paths, add or update tests and finish with a full `pytest` run, not only a targeted subset.
+Tests use `pytest`. Add focused tests near the affected area with names like `test_<behavior>.py` and `test_<scenario>()`. When touching parser, planner, compiler, runtime, navigator, or TUI behavior, add or update tests and finish with a full `pytest -q` run, not only a targeted subset.
 
 ## Commit & Pull Request Guidelines
-Recent commits use short imperative summaries such as `Implement step 12 LLM parser adapter` and `Polish step 15 reviewer demo`. Keep that style: one clear action per commit. PRs should explain the user-visible change, list verification commands run, and include artifact paths or screenshots when renderer/demo output changed.
+Recent history uses short imperative commit messages such as `Add custom MiniGrid scene synthesis` and `Improve navigator execution and run artifacts`. Keep commits scoped to one coherent change. Pull requests should explain the user-visible behavior change, list verification commands run, and include screenshots or artifact paths when TUI/demo output changes.
 
 ## Security & Configuration Tips
-The LLM parser path is optional and gated by `INFENV_USE_LLM=1` plus `OPENAI_API_KEY`. Keep deterministic behavior as the default path. Do not commit secrets, local caches, or generated `outputs/` artifacts unless the change explicitly requires curated fixtures.
+Configuration is loaded from `.env`. Keep secrets such as `OPENAI_API_KEY` out of git. Use `mock` mode for offline tests and demos. Prefer `UV_CACHE_DIR=.uv-cache` so local cache writes stay inside the repository workspace.

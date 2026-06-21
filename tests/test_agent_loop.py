@@ -30,6 +30,7 @@ def test_agent_harness_runs_mock_end_to_end(tmp_path: Path) -> None:
     assert (tmp_path / "planner_plan.md").exists()
     assert (tmp_path / "trace.json").exists()
     assert (tmp_path / "summary.md").exists()
+    assert (tmp_path / "run.gif").exists()
 
 
 def test_agent_harness_emits_progress_statuses(tmp_path: Path, monkeypatch) -> None:
