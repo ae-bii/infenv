@@ -75,14 +75,17 @@ def test_compile_task_builds_custom_locked_door_scene() -> None:
     resolved = compile_task(task)
 
     assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.task.features == ["door_key", "maze"]
     assert resolved.task.goal is not None
     assert resolved.task.goal.kind == "sequence"
+    assert resolved.task.goal.steps[1].kind == "unlock"
     assert resolved.scene is not None
     objects = resolved.scene.model_dump()["objects"]
     assert any(obj["type"] == "key" and obj["color"] == "red" for obj in objects)
     assert any(
         obj["type"] == "door" and obj["color"] == "red" and obj["is_locked"] for obj in objects
     )
+    assert any(obj["type"] == "wall" for obj in objects)
     assert any(obj["type"] == "goal" for obj in objects)
 
 
@@ -115,16 +118,120 @@ def test_compile_task_builds_composed_door_key_lava_crossing_scene() -> None:
     assert any(obj["type"] == "goal" for obj in objects)
 
 
-def test_compile_task_rejects_unsupported_composed_scene() -> None:
+def test_compile_task_builds_composed_door_key_maze_scene() -> None:
     task = TaskSpec(
         prompt="generate an environment with a maze and locked doors with keys",
         mission="generate an environment with a maze and locked doors with keys",
         template="custom",
+        use_custom_layout=True,
         features=["door_key", "maze"],
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.task.features == ["door_key", "maze"]
+    assert resolved.task.goal is not None
+    assert resolved.task.goal.kind == "sequence"
+    assert len(resolved.task.goal.steps) == 4
+    objects = resolved.scene.model_dump()["objects"] if resolved.scene is not None else []
+    assert any(obj["type"] == "wall" for obj in objects)
+    assert any(obj["type"] == "key" for obj in objects)
+    assert any(obj["type"] == "door" and obj["is_locked"] for obj in objects)
+    assert any(obj["type"] == "goal" for obj in objects)
+
+
+def test_compile_task_builds_composed_lava_crossing_maze_scene() -> None:
+    task = TaskSpec(
+        prompt="make a maze with a lava crossing",
+        mission="make a maze with a lava crossing",
+        template="custom",
+        use_custom_layout=True,
+        features=["lava_crossing", "maze"],
+        size=9,
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.task.features == ["lava_crossing", "maze"]
+    assert resolved.task.goal is not None
+    assert resolved.task.goal.kind == "sequence"
+    objects = resolved.scene.model_dump()["objects"] if resolved.scene is not None else []
+    assert any(obj["type"] == "wall" for obj in objects)
+    assert any(obj["type"] == "lava" for obj in objects)
+    assert any(obj["type"] == "goal" for obj in objects)
+
+
+def test_compile_task_builds_custom_lava_crossing_scene_for_explicit_dimensions() -> None:
+    task = TaskSpec(
+        prompt="make 10x10 room with lava and navigate to the goal on the other side",
+        mission="make 10x10 room with lava and navigate to the goal on the other side",
+        template="crossing",
+        size=10,
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.template == "custom"
+    assert resolved.task.features == ["lava_crossing"]
+    assert resolved.scene is not None
+    assert resolved.scene.width == 10
+    assert resolved.scene.height == 10
+    assert resolved.task.goal is not None
+    assert resolved.task.goal.kind == "sequence"
+    assert resolved.task.goal.steps[0].kind == "avoid"
+    assert resolved.task.goal.steps[-1].kind == "reach_goal"
+    objects = resolved.scene.model_dump()["objects"]
+    assert any(obj["type"] == "lava" for obj in objects)
+    assert any(obj["type"] == "goal" for obj in objects)
+
+
+def test_compile_task_builds_fetch_obstacles_scene() -> None:
+    task = TaskSpec(
+        prompt="Create a room with several objects and obstacles. Pick up the target object.",
+        mission="Pick up the target object.",
+        template="custom",
+        use_custom_layout=True,
+        features=["fetch", "obstacles"],
+        num_objects=5,
+        num_distractors=4,
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.env_id == "MiniGrid-Custom-v0"
+    assert resolved.task.features == ["fetch", "obstacles"]
+    assert resolved.task.goal is not None
+    assert resolved.task.goal.kind == "sequence"
+    objects = resolved.scene.model_dump()["objects"] if resolved.scene is not None else []
+    assert any(obj["type"] in {"ball", "box", "key"} for obj in objects)
+    assert any(obj["type"] == "wall" for obj in objects)
+
+
+def test_compile_task_rejects_unsupported_composed_scene() -> None:
+    task = TaskSpec(
+        prompt="generate an environment with a maze and a memory task",
+        mission="generate an environment with a maze and a memory task",
+        template="custom",
+        features=["maze", "memory"],
         use_custom_layout=True,
     )
 
     with pytest.raises(ValueError, match="unsupported composed custom environment"):
+        compile_task(task)
+
+
+def test_compile_task_rejects_unsupported_mechanic_prompt() -> None:
+    task = TaskSpec(
+        prompt="build a bridge over water to the goal",
+        mission="build a bridge over water to the goal",
+        template="custom",
+        use_custom_layout=True,
+    )
+
+    with pytest.raises(ValueError, match="unsupported custom environment request"):
         compile_task(task)
 
 

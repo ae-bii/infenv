@@ -135,3 +135,26 @@ def test_minigrid_runtime_supports_composed_door_key_lava_crossing_scene() -> No
         assert any(obj["type"] == "goal" for obj in objects)
     finally:
         env.close()
+
+
+def test_minigrid_runtime_supports_explicit_dimension_lava_crossing_scene() -> None:
+    task = TaskSpec(
+        prompt="make 10x10 room with lava and navigate to the goal on the other side",
+        mission="make 10x10 room with lava and navigate to the goal on the other side",
+        template="crossing",
+        size=10,
+    )
+    spec = compile_task(task)
+    env = MiniGridRuntime(spec, obs_mode="text")
+
+    try:
+        _, info = env.reset()
+        objects = info["grid_objects"]
+        assert info["task"]["features"] == ["lava_crossing"]
+        assert info["task"]["goal"]["kind"] == "sequence"
+        assert info["grid_width"] == 10
+        assert info["grid_height"] == 10
+        assert any(obj["type"] == "lava" for obj in objects)
+        assert any(obj["type"] == "goal" for obj in objects)
+    finally:
+        env.close()
