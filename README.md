@@ -3,6 +3,13 @@
 > [!IMPORTANT]
 > I only tested the LLM-backed paths with DeepSeek V4 Flash provided by Charm™ Hyper due to budget constraints.
 
+<table>
+<tr>
+<td align="center"><img src="assets/tui.png" alt="InfEnv TUI" width="560"></td>
+<td align="center"><img src="assets/run.gif" alt="InfEnv run preview" width="480"></td>
+</tr>
+</table>
+
 InfEnv is an LLM-first harness for constructing and navigating playable 2D environments from text commands.
 
 The flow is:
