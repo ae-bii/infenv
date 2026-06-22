@@ -38,6 +38,7 @@ MiniGrid is the game engine. InfEnv supplies the agent harness around it.
 - This harness is MiniGrid-first and 2D-only. I did not add MiniWorld support.
 - I did not add MiniWorld because it is a 3D environment family and I would not have had a reliable way to test prompt compilation, navigation behavior, and artifact quality there. Shipping an unverified 3D path would have been misleading.
 - The LLM-backed path was only tested with DeepSeek V4 Flash through Charm Hyper, not across multiple model providers or model families.
+- The current LLM policy consumes a text representation of environment state, not the actual rendered frame images. A future upgrade would be to use a multimodal model directly or add a vision encoder in front of the policy.
 - Custom scene synthesis covers common MiniGrid-representable mechanics, not arbitrary game logic. Unsupported requests fail; they are not magically converted into a valid environment.
 - The navigator is still network-bound in `openai` mode because it makes remote structured-output calls during execution.
 - Prompt understanding is heuristic plus LLM planning, not a formal parser, so unusual phrasing can still produce suboptimal environment choices.
