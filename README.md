@@ -3,6 +3,8 @@
 > [!IMPORTANT]
 > I only tested the LLM-backed paths with DeepSeek V4 Flash provided by Charm™ Hyper due to budget constraints.
 
+This branch focuses on a 2D MiniGrid harness. The earlier implementation lives on `legacy/main`.
+
 <table>
 <tr>
 <td align="center"><img src="assets/tui.png" alt="InfEnv TUI" width="560"></td>
