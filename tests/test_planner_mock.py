@@ -148,6 +148,46 @@ class MisleadingPlannerLLM:
         raise AssertionError("planner salvage should not need repair here")
 
 
+class EmptyTemplatePlannerLLM:
+    def complete_json_raw(self, *, system: str, prompt: str, schema: dict[str, object]) -> str:
+        del system, prompt, schema
+        return """
+{
+  "prompt": "Create a room with several objects. Pick up the target object.",
+  "mission": "Pick up the target object.",
+  "backend": "minigrid",
+  "template": "empty",
+  "env_id": null,
+  "seed": 0,
+  "difficulty": 1,
+  "size": 8,
+  "width": 8,
+  "height": 8,
+  "num_rooms": 1,
+  "num_objects": 5,
+  "num_distractors": 4,
+  "num_obstacles": 0,
+  "colors": [],
+  "object_types": [],
+  "features": ["fetch"],
+  "goal": {"kind": "freeform", "text": "Pick up the target object."},
+  "requires_navigation": true,
+  "use_custom_layout": false,
+  "custom_layout_hint": null
+}
+"""
+
+    def complete_json(
+        self, *, system: str, prompt: str, schema: dict[str, object]
+    ) -> dict[str, object]:
+        del system, prompt, schema
+        raise AssertionError("complete_json should not be called directly")
+
+    def complete_text(self, *, system: str, prompt: str) -> str:
+        del system, prompt
+        raise AssertionError("repair should not be called")
+
+
 def test_planner_salvages_common_stock_task_from_prose_response() -> None:
     planner = LLMEnvironmentPlanner(ProsePlannerLLM())
 
@@ -239,6 +279,15 @@ def test_planner_maps_requested_item_prompt_to_fetch() -> None:
     task = planner.plan("Create a room where the agent picks up the requested item.", seed=3)
 
     assert task.template == "fetch"
+
+
+def test_planner_rewrites_empty_template_when_prompt_implies_fetch() -> None:
+    planner = LLMEnvironmentPlanner(EmptyTemplatePlannerLLM())
+
+    task = planner.plan("Create a room with several objects. Pick up the target object.", seed=0)
+
+    assert task.template == "fetch"
+    assert task.features == ["fetch"]
 
 
 def test_planner_maps_door_key_lava_crossing_to_custom_composition() -> None:

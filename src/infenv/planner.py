@@ -154,6 +154,13 @@ def _normalize_task(
             updates["template"] = "custom"
             updates["use_custom_layout"] = True
             updates["custom_layout_hint"] = prompt
+        elif task.template == "empty" and task.env_id is None:
+            inferred_template, _, _, _ = _infer_task_shape(prompt)
+            if inferred_template != "empty":
+                updates["template"] = inferred_template
+                if inferred_template == "custom":
+                    updates["use_custom_layout"] = True
+                    updates["custom_layout_hint"] = prompt
     if requested_width is not None or requested_height is not None:
         if requested_width is not None and requested_height is None:
             requested_height = requested_width

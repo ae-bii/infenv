@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+from typing import Callable
 
 from infenv.artifacts import write_json, write_list_markdown, write_text
 from infenv.compiler import compile_task
@@ -25,7 +27,13 @@ from infenv.specs import AgentRunConfig
 class AgentHarness:
     """Run planner -> compile -> environment -> navigator -> artifacts."""
 
-    def run(self, config: AgentRunConfig, *, save_dir: Path) -> dict:
+    def run(
+        self,
+        config: AgentRunConfig,
+        *,
+        save_dir: Path,
+        event_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict:
         save_dir.mkdir(parents=True, exist_ok=True)
         write_text(save_dir / "command.txt", config.prompt + "\n")
 
@@ -41,6 +49,14 @@ class AgentHarness:
                 f" (timeout={openai_timeout_seconds_for_role('planner'):.0f}s, "
                 f"attempts={planner_max_attempts()})"
             )
+        _emit_event(
+            event_callback,
+            {
+                "type": "planner_started",
+                "model": config.planner_model,
+                "provider": config.llm_provider,
+            },
+        )
         status(planner_status, disable=not config.show_progress)
         try:
             with spinner(
@@ -49,6 +65,14 @@ class AgentHarness:
             ):
                 task = planner.plan(config.prompt, seed=config.seed)
         except StructuredOutputError as exc:
+            _emit_event(
+                event_callback,
+                {
+                    "type": "planner_failed",
+                    "error": str(exc),
+                    "model": config.planner_model,
+                },
+            )
             status(
                 f"planner failed after retries: {exc}",
                 disable=not config.show_progress,
@@ -60,6 +84,15 @@ class AgentHarness:
             disable=not config.show_progress,
         )
         resolved = compile_task(task)
+        _emit_event(
+            event_callback,
+            {
+                "type": "planner_finished",
+                "template": task.template,
+                "env_id": resolved.env_id,
+                "features": list(task.features),
+            },
+        )
         write_json(save_dir / "task_spec.json", task)
         write_json(save_dir / "resolved_env_spec.json", resolved)
         write_json(save_dir / "planner_plan.json", _planner_plan_payload(task, resolved.env_id))
@@ -71,6 +104,15 @@ class AgentHarness:
 
         env = MiniGridRuntime(resolved, obs_mode=config.obs_mode)
         try:
+            _emit_event(
+                event_callback,
+                {
+                    "type": "navigator_started",
+                    "env_id": resolved.env_id,
+                    "template": resolved.template,
+                    "max_steps": config.max_steps,
+                },
+            )
             status(
                 f"navigating {resolved.env_id} for up to {config.max_steps} steps",
                 disable=not config.show_progress,
@@ -100,6 +142,7 @@ class AgentHarness:
                 save_dir=save_dir,
                 save_frames=config.save_frames,
                 show_progress=config.show_progress,
+                event_callback=event_callback,
             )
             result = runner.run()
         finally:
@@ -114,6 +157,15 @@ class AgentHarness:
             "resolved": resolved.model_dump(mode="json"),
             "run": result,
         }
+
+
+def _emit_event(
+    callback: Callable[[dict[str, Any]], None] | None,
+    event: dict[str, Any],
+) -> None:
+    if callback is None:
+        return
+    callback(event)
 
 
 def _client_label(provider: str) -> str:

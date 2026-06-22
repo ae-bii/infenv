@@ -55,6 +55,10 @@ def compile_task(task: TaskSpec) -> ResolvedEnvSpec:
                 "custom_layout_hint": task.prompt,
             }
         )
+    elif task.template == "empty" and task.env_id is None:
+        repaired_template = _single_feature_template(task)
+        if repaired_template is not None:
+            task = task.model_copy(update={"template": repaired_template})
 
     if task.template == "custom" or task.use_custom_layout or task.scene is not None:
         scene = task.scene or build_custom_scene(task)
@@ -420,3 +424,17 @@ def _should_use_custom_layout_for_dimensions(
 
 def _task_features(task: TaskSpec) -> list[str]:
     return [feature for feature in task.features if feature]
+
+
+def _single_feature_template(task: TaskSpec) -> str | None:
+    features = _task_features(task)
+    if len(features) != 1:
+        return None
+    return {
+        "door_key": "door_key",
+        "lava_crossing": "crossing",
+        "lava_gap": "lava_gap",
+        "fetch": "fetch",
+        "memory": "memory",
+        "obstacles": "dynamic_obstacles",
+    }.get(features[0])

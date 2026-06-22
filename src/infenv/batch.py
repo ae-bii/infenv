@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import as_completed
 from datetime import datetime
 from pathlib import Path
 from statistics import fmean
+from threading import Lock
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +23,7 @@ from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.policy_factory import make_policy
+from infenv.progress import status
 from infenv.progress import track
 from infenv.prompt_suite import PromptCase
 from infenv.prompt_suite import load_prompt_cases
@@ -98,6 +102,7 @@ class BatchResult(BaseModel):
     policy_name: str
     llm_provider: str
     obs_mode: str
+    jobs: int
     save_frames: bool
     metrics: BatchMetrics
     runs: list[BatchRunResult]
@@ -113,12 +118,15 @@ def run_batch(
     max_steps: int = 200,
     llm_provider: Literal["openai", "mock"] = "openai",
     model: str | None = None,
-    save_frames: bool = False,
+    save_frames: bool = True,
+    jobs: int = 1,
     no_progress: bool = False,
 ) -> BatchResult:
     """Run batch evaluation across prompt cases and seeds."""
 
     model = model or default_planner_model()
+    if jobs < 1:
+        raise ValueError("jobs must be at least 1")
     prompt_cases = load_prompt_cases(prompts_path)
     if policy_name not in {
         "llm",
@@ -133,16 +141,21 @@ def run_batch(
     runs_dir = output_dir / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
 
-    jobs = [(prompt_case, seed) for prompt_case in prompt_cases for seed in seeds]
-    runs: list[BatchRunResult] = []
-    for prompt_case, seed in track(
-        jobs,
-        total=len(jobs),
-        desc="batch",
-        disable=no_progress,
-    ):
-        runs.append(
-            _evaluate_run(
+    job_specs = [(prompt_case, seed) for prompt_case in prompt_cases for seed in seeds]
+    worker_count = min(jobs, len(job_specs)) if job_specs else 1
+    runs: list[BatchRunResult | None] = [None] * len(job_specs)
+    child_no_progress = no_progress or worker_count > 1
+    event_lock = Lock()
+    if worker_count <= 1:
+        for index, (prompt_case, seed) in enumerate(
+            track(
+                job_specs,
+                total=len(job_specs),
+                desc="batch",
+                disable=no_progress,
+            )
+        ):
+            runs[index] = _evaluate_run(
                 prompt_case=prompt_case,
                 seed=seed,
                 runs_dir=runs_dir,
@@ -152,11 +165,60 @@ def run_batch(
                 llm_provider=llm_provider,
                 model=model,
                 save_frames=save_frames,
-                no_progress=no_progress,
+                no_progress=child_no_progress,
+                event_callback=_make_batch_event_callback(
+                    prompt_case.name,
+                    seed,
+                    max_steps=max_steps,
+                    disable=no_progress,
+                    lock=event_lock,
+                )
+                if worker_count > 1 and not no_progress
+                else None,
             )
-        )
+    else:
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            future_to_index = {
+                executor.submit(
+                    _evaluate_run,
+                    prompt_case=prompt_case,
+                    seed=seed,
+                    runs_dir=runs_dir,
+                    policy_name=policy_name,
+                    obs_mode=obs_mode,
+                    max_steps=max_steps,
+                    llm_provider=llm_provider,
+                    model=model,
+                    save_frames=save_frames,
+                    no_progress=child_no_progress,
+                    event_callback=_make_batch_event_callback(
+                        prompt_case.name,
+                        seed,
+                        max_steps=max_steps,
+                        disable=no_progress,
+                        lock=event_lock,
+                    )
+                    if not no_progress
+                    else None,
+                ): index
+                for index, (prompt_case, seed) in enumerate(job_specs)
+            }
+            for future in track(
+                as_completed(future_to_index),
+                total=len(future_to_index),
+                desc=f"batch ({worker_count} jobs)",
+                disable=no_progress,
+            ):
+                index = future_to_index[future]
+                run = future.result()
+                runs[index] = run
+                status(
+                    _format_batch_run_status(index + 1, len(job_specs), run),
+                    disable=no_progress,
+                )
 
-    metrics = _compute_metrics(prompt_cases, runs)
+    finalized_runs = [run for run in runs if run is not None]
+    metrics = _compute_metrics(prompt_cases, finalized_runs)
     result = BatchResult(
         output_dir=str(output_dir),
         prompts_path=str(prompts_path),
@@ -164,9 +226,10 @@ def run_batch(
         policy_name=policy_name,
         llm_provider=llm_provider,
         obs_mode=obs_mode,
+        jobs=worker_count,
         save_frames=save_frames,
         metrics=metrics,
-        runs=runs,
+        runs=finalized_runs,
     )
 
     write_json(output_dir / "results.json", result)
@@ -192,6 +255,7 @@ def render_summary_table(result: BatchResult) -> str:
         ("policy_name", result.policy_name),
         ("llm_provider", result.llm_provider),
         ("obs_mode", result.obs_mode),
+        ("jobs", str(result.jobs)),
         ("save_frames", str(result.save_frames)),
         ("output_dir", result.output_dir),
     ]
@@ -234,6 +298,7 @@ def _evaluate_run(
     model: str,
     save_frames: bool,
     no_progress: bool,
+    event_callback=None,
 ) -> BatchRunResult:
     run_name = f"{_slugify(prompt_case.name)}_seed_{seed}"
     run_dir = runs_dir / run_name
@@ -255,7 +320,7 @@ def _evaluate_run(
             show_progress=not no_progress,
         )
         try:
-            result = AgentHarness().run(config, save_dir=run_dir)
+            result = AgentHarness().run(config, save_dir=run_dir, event_callback=event_callback)
             task = TaskSpec.model_validate(result["task"])
             resolved = ResolvedEnvSpec.model_validate(result["resolved"])
             run_result = result["run"]
@@ -318,6 +383,7 @@ def _evaluate_run(
                     save_dir=run_dir,
                     save_frames=save_frames,
                     show_progress=not no_progress,
+                    event_callback=event_callback,
                 )
                 run_result = runner.run()
                 env_reset_success = True
@@ -492,3 +558,87 @@ def _write_case_artifacts(run_dir: Path, result: BatchRunResult) -> None:
         "",
     ]
     write_text(run_dir / "case_summary.md", "\n".join(lines))
+
+
+def _format_batch_run_status(index: int, total: int, result: BatchRunResult) -> str:
+    state = "ok" if result.success else "fail"
+    template = result.template or "unknown"
+    env_id = result.env_id or "unknown"
+    reward = f"{result.total_reward:.2f}"
+    return (
+        f"[{index}/{total}] {result.name} seed={result.seed} "
+        f"{state} template={template} env={env_id} steps={result.steps} reward={reward}"
+    )
+
+
+def _make_batch_event_callback(
+    name: str,
+    seed: int,
+    *,
+    max_steps: int,
+    disable: bool,
+    lock: Lock,
+):
+    label = f"{name} seed={seed}"
+    last_step = -1
+
+    def emit(message: str) -> None:
+        with lock:
+            status(f"[{label}] {message}", disable=disable)
+
+    def callback(event: dict[str, object]) -> None:
+        nonlocal last_step
+        event_type = event.get("type")
+        if event_type == "planner_started":
+            emit("planning")
+            return
+        if event_type == "planner_finished":
+            template = event.get("template") or "unknown"
+            env_id = event.get("env_id") or "unknown"
+            emit(f"planned template={template} env={env_id}")
+            return
+        if event_type == "planner_failed":
+            emit(f"planner failed: {event.get('error')}")
+            return
+        if event_type == "navigator_started":
+            env_id = event.get("env_id") or "unknown"
+            emit(f"navigating env={env_id}")
+            return
+        if event_type == "step_finished":
+            step_value = event.get("step", -1)
+            reward_value = event.get("reward", 0.0)
+            step = int(step_value) if isinstance(step_value, (int, float, str)) else -1
+            terminated = bool(event.get("terminated"))
+            truncated = bool(event.get("truncated"))
+            if step != 0 and (step + 1) % 10 != 0 and not terminated and not truncated:
+                return
+            if step <= last_step and not terminated and not truncated:
+                return
+            last_step = step
+            action = event.get("action") or "unknown"
+            reward = (
+                float(reward_value)
+                if isinstance(reward_value, (int, float, str))
+                else 0.0
+            )
+            emit(f"step {step + 1}/{max_steps} action={action} reward={reward:.2f}")
+            return
+        if event_type == "run_failed":
+            emit(f"run failed: {event.get('error')}")
+            return
+        if event_type == "run_cancelled":
+            emit("run cancelled")
+            return
+        if event_type == "run_finished":
+            steps_value = event.get("steps", 0)
+            reward_value = event.get("total_reward", 0.0)
+            steps = int(steps_value) if isinstance(steps_value, (int, float, str)) else 0
+            reward = (
+                float(reward_value)
+                if isinstance(reward_value, (int, float, str))
+                else 0.0
+            )
+            success = bool(event.get("success"))
+            emit(f"finished steps={steps} reward={reward:.2f} success={success}")
+
+    return callback

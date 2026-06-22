@@ -128,6 +128,27 @@ def test_compile_task_rejects_unsupported_composed_scene() -> None:
         compile_task(task)
 
 
+def test_compile_task_repairs_empty_template_from_fetch_feature() -> None:
+    task = TaskSpec(
+        prompt="Create a room with several objects. Pick up the target object.",
+        mission="Pick up the target object.",
+        template="empty",
+        size=8,
+        width=8,
+        height=8,
+        num_rooms=1,
+        num_objects=5,
+        num_distractors=4,
+        features=["fetch"],
+    )
+
+    resolved = compile_task(task)
+
+    assert resolved.template == "fetch"
+    assert resolved.env_id is not None
+    assert "Fetch" in resolved.env_id
+
+
 def test_compile_task_respects_explicit_dimensions_for_door_key_prompt() -> None:
     task = TaskSpec(
         prompt="Create a 9x9 room with a door and key.",
