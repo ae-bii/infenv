@@ -804,6 +804,70 @@ def _extract_object_types(text: str) -> list[str]:
     return [obj for obj in object_types if obj in text]
 
 
+def _looks_like_goto_object(text: str) -> bool:
+    return any(
+        phrase in text
+        for phrase in (
+            "goto object",
+            "go to object",
+            "move to object",
+            "move to the object",
+            "reach the object",
+            "approach object",
+            "approach the object",
+        )
+    )
+
+
+def _looks_like_goto_door(text: str) -> bool:
+    return any(
+        phrase in text
+        for phrase in (
+            "goto door",
+            "go to door",
+            "move to door",
+            "move to the door",
+            "approach door",
+            "approach the door",
+            "reach the door",
+        )
+    )
+
+
+def _looks_like_fetch(text: str) -> bool:
+    return any(
+        phrase in text
+        for phrase in (
+            "fetch",
+            "pick up",
+            "pickup",
+            "target object",
+            "requested object",
+            "requested item",
+            "pick up the requested item",
+            "pick up the target item",
+            "choose the correct one",
+            "choose the correct object",
+            "select the correct object",
+            "multiple objects",
+        )
+    )
+
+
+def _looks_like_put_near(text: str) -> bool:
+    if "put near" in text:
+        return True
+    if "next to" in text and any(verb in text for verb in ("put", "place", "move")):
+        return True
+    if "near another" in text and any(verb in text for verb in ("put", "place", "move")):
+        return True
+    return (
+        any(verb in text for verb in ("put", "place", "move"))
+        and any(object_phrase in text for object_phrase in ("object", "item"))
+        and (" near " in text or "next to" in text)
+    )
+
+
 def _infer_scene_features(command: str) -> list[str]:
     text = command.lower()
     features: list[str] = []
@@ -852,17 +916,11 @@ def _infer_scene_features(command: str) -> list[str]:
         add("maze")
     if (
         "fetch" in text
-        or "pick up" in text
-        or "pickup" in text
-        or "target object" in text
-        or "requested object" in text
-        or "requested item" in text
-        or "choose the correct one" in text
-        or "choose the correct object" in text
-        or "select the correct object" in text
-        or "multiple objects" in text
+        or _looks_like_fetch(text)
     ):
         add("fetch")
+    if _looks_like_put_near(text):
+        add("put_near")
     if any(
         phrase in text
         for phrase in (
@@ -926,24 +984,11 @@ def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
         template = "four_rooms"
     elif "multi room" in text or "many rooms" in text:
         template = "multi_room"
-    elif (
-        "goto object" in text
-        or "go to object" in text
-        or "move to object" in text
-        or "move to the object" in text
-        or "reach the object" in text
-        or "approach object" in text
-    ):
+    elif _looks_like_goto_object(text):
         template = "goto_object"
-    elif (
-        "goto door" in text
-        or "go to door" in text
-        or "move to the door" in text
-        or "approach the door" in text
-        or "reach the door" in text
-    ):
+    elif _looks_like_goto_door(text):
         template = "goto_door"
-    elif "put near" in text:
+    elif _looks_like_put_near(text):
         template = "put_near"
     elif "red blue door" in text or "red-blue-door" in text:
         template = "red_blue_door"
@@ -972,20 +1017,7 @@ def _infer_task_shape(command: str) -> tuple[str, int | None, str | None, int]:
         template = "memory"
     elif "playground" in text:
         template = "playground"
-    elif (
-        "fetch" in text
-        or "pick up" in text
-        or "pickup" in text
-        or "target object" in text
-        or "requested object" in text
-        or "requested item" in text
-        or "pick up the requested item" in text
-        or "pick up the target item" in text
-        or "choose the correct one" in text
-        or "choose the correct object" in text
-        or "select the correct object" in text
-        or "multiple objects" in text
-    ):
+    elif _looks_like_fetch(text):
         template = "fetch"
     else:
         template = "empty"

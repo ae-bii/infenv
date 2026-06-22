@@ -15,6 +15,9 @@ from infenv.artifacts import write_json
 from infenv.artifacts import write_text
 from infenv.catalog import list_env_ids
 from infenv.compiler import compile_task
+from infenv.compiler import extract_requested_dimensions
+from infenv.llm import _extract_command
+from infenv.llm import _infer_task_shape
 from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 from infenv.planner import make_planner
@@ -124,7 +127,7 @@ def run_generate_batch(
 def validate_generated_env_spec(resolved: ResolvedEnvSpec) -> list[ValidationCheck]:
     """Validate a generated environment spec before it is handed to a policy."""
 
-    checks: list[ValidationCheck] = []
+    checks: list[ValidationCheck] = [_validate_prompt_intent(resolved)]
 
     if resolved.scene is None:
         known_env_ids = set(list_env_ids())
@@ -176,6 +179,45 @@ def validate_generated_env_spec(resolved: ResolvedEnvSpec) -> list[ValidationChe
         )
 
     return checks
+
+
+def _validate_prompt_intent(resolved: ResolvedEnvSpec) -> ValidationCheck:
+    prompt = resolved.task.prompt
+    command = _extract_command(prompt)
+    expected_template, _, _, _ = _infer_task_shape(command)
+    actual_template = resolved.task.template
+    requested_width, requested_height = extract_requested_dimensions(command)
+
+    if expected_template == "empty":
+        return ValidationCheck(
+            name="prompt_intent_preserved",
+            passed=True,
+            message=f"prompt intent ambiguous; actual={actual_template}",
+        )
+
+    if actual_template == expected_template:
+        return ValidationCheck(
+            name="prompt_intent_preserved",
+            passed=True,
+            message=f"expected={expected_template} actual={actual_template}",
+        )
+
+    # Allow custom layouts when explicit dimensions may force a stock miss.
+    if (
+        actual_template == "custom"
+        and (requested_width is not None or requested_height is not None)
+    ):
+        return ValidationCheck(
+            name="prompt_intent_preserved",
+            passed=True,
+            message=f"expected={expected_template} actual=custom (dimension-forced custom layout)",
+        )
+
+    return ValidationCheck(
+        name="prompt_intent_preserved",
+        passed=False,
+        message=f"expected={expected_template} actual={actual_template}",
+    )
 
 
 def _generate_case(

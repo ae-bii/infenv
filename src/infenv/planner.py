@@ -12,6 +12,7 @@ from infenv.llm import _infer_scene_features
 from infenv.llm import _extract_object_types
 from infenv.llm import _infer_task_shape
 from infenv.compiler import extract_requested_dimensions
+from infenv.specs import GoalSpec
 from infenv.specs import TaskSpec
 
 
@@ -169,6 +170,16 @@ def _normalize_task(
         updates["width"] = requested_width
         updates["height"] = requested_height
         updates["size"] = requested_width if requested_width == requested_height else None
+    normalized_template = updates.get("template", task.template)
+    if (
+        normalized_template == "put_near"
+        and (task.goal is None or task.goal.kind == "freeform")
+    ):
+        updates["goal"] = GoalSpec(
+            kind="put_near",
+            target="object placement",
+            text="Put one object near another object.",
+        )
     return task.model_copy(update=updates)
 
 
@@ -213,7 +224,11 @@ def _salvage_task_spec(
         "colors": _extract_colors(command.lower()),
         "object_types": _extract_object_types(command.lower()),
         "features": _infer_scene_features(command),
-        "goal": {"kind": "freeform", "text": command},
+        "goal": (
+            {"kind": "put_near", "target": "object placement", "text": "Put one object near another object."}
+            if template == "put_near"
+            else {"kind": "freeform", "text": command}
+        ),
         "requires_navigation": True,
         "use_custom_layout": use_custom_layout,
         "custom_layout_hint": command if use_custom_layout else None,

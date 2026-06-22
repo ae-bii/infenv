@@ -62,3 +62,57 @@ def test_generated_custom_scene_bounds_are_valid() -> None:
     assert any(check.name == "custom_scene_object_bounds" and check.passed for check in checks)
     assert any(check.name == "runtime_reset" and check.passed for check in checks)
     assert any(check.name == "runtime_render" and check.passed for check in checks)
+
+
+def test_generate_batch_put_near_prompt_uses_put_near_template(tmp_path: Path) -> None:
+    prompts_path = tmp_path / "prompts.yaml"
+    prompts_path.write_text(
+        "\n".join(
+            [
+                "- name: put_near",
+                '  prompt: "Create a task where the agent must put one object near another object."',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_generate_batch(
+        prompts_path,
+        [0],
+        save_dir=tmp_path / "generated",
+        llm_provider="mock",
+        no_progress=True,
+    )
+
+    case = result.cases[0]
+    task_payload = json.loads(Path(case.task_path).read_text(encoding="utf-8"))
+    resolved_payload = json.loads(Path(case.resolved_path).read_text(encoding="utf-8"))
+    validation_payload = json.loads(Path(case.validation_path).read_text(encoding="utf-8"))
+
+    assert task_payload["template"] == "put_near"
+    assert resolved_payload["env_id"].startswith("MiniGrid-PutNear-")
+    assert case.validation_passed is True
+    assert any(
+        check["name"] == "prompt_intent_preserved" and check["passed"] is True
+        for check in validation_payload
+    )
+
+
+def test_validate_generated_env_spec_fails_semantic_mismatch_for_put_near() -> None:
+    task = TaskSpec(
+        prompt="Create a task where the agent must put one object near another object.",
+        mission="Create a task where the agent must put one object near another object.",
+        template="empty",
+        size=8,
+    )
+    resolved = compile_task(task)
+
+    checks = validate_generated_env_spec(resolved)
+
+    assert any(
+        check.name == "prompt_intent_preserved"
+        and check.passed is False
+        and "expected=put_near actual=empty" in check.message
+        for check in checks
+    )
