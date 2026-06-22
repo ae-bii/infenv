@@ -16,6 +16,4 @@ wheels/
 .env
 .env.local
 
-outputs/
-
 todos.md
