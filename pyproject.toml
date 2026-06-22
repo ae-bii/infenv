@@ -14,6 +14,7 @@ dependencies = [
     "pyyaml",
     "rich",
     "pillow",
+    "setuptools<81",
     "textual",
     "tqdm",
 ]
@@ -32,6 +33,7 @@ dev = [
 
 [project.optional-dependencies]
 llm = ["openai"]
+rl = ["stable-baselines3"]
 
 [tool.ruff]
 target-version = "py311"
@@ -74,4 +76,6 @@ python_files = [
     "test_reviewer_demo.py",
     "test_validate_agent.py",
     "test_policies.py",
+    "test_sb3_demo.py",
+    "test_sb3_rollout_script.py",
 ]
