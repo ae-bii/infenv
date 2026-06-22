@@ -1,5 +1,8 @@
 # InfEnv
 
+> [!IMPORTANT]
+> I only tested the LLM-backed paths with DeepSeek V4 Flash provided by Charm™ Hyper due to budget constraints.
+
 InfEnv is an LLM-first harness for constructing and navigating playable 2D environments from text commands.
 
 The flow is:
@@ -13,7 +16,7 @@ MiniGrid is the game engine. InfEnv supplies the agent harness around it.
 ## Install
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv sync --extra llm
+UV_CACHE_DIR=.uv-cache uv sync --extra llm,rl
 ```
 
 ## Quick Start
@@ -46,6 +49,14 @@ OpenAI mode is the real LLM-backed path. It uses the configured OpenAI-compatibl
 UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
   --prompt "make a door key task with a locked red door, a red key, and a goal behind the door. Navigate to the goal." \
   --save-dir outputs/llm_demo
+```
+
+The configuration used for the live LLM-backed runs in this repo was:
+
+```env
+INFENV_LLM_MODEL=deepseek-v4-flash
+OPENAI_BASE_URL=https://hyper.charm.land/v1/
+OPENAI_TIMEOUT_SECONDS=120
 ```
 
 ## CLI
@@ -93,7 +104,7 @@ Typical TUI flow:
 
 1. `python -m infenv tui`
 2. `/generate ...` to build a MiniGrid scene
-3. `/run llm`, `/run mock`, `/run random`, `/run pixel_stub`, or `/run keyboard`
+3. `/run llm`, `/run mock`, `/run random`, or `/run keyboard`
 4. `/stop` to cancel a running policy
 
 Keyboard play example:
@@ -115,6 +126,33 @@ UV_CACHE_DIR=.uv-cache uv run python -m infenv generate-batch \
   --save-dir outputs/generated_batch \
   --no-progress
 ```
+
+## Environments
+
+InfEnv prefers a stock MiniGrid template when the prompt is an exact fit. Otherwise it synthesizes a custom MiniGrid scene and keeps the requested mechanics when they are representable.
+
+Common stock templates include:
+
+- `door_key`
+- `crossing` / `lava_gap`
+- `fetch`
+- `memory`
+- `empty`
+- `four_rooms`
+- `dynamic_obstacles`
+- `unlock`
+
+Custom scenes are supported for:
+
+- locked door + key progression
+- lava crossings
+- obstructed maze layouts
+- fetch / target-object tasks
+- composed scenes such as `door_key + lava_crossing`, `door_key + maze`, `lava_crossing + maze`, and `fetch + obstacles`
+
+You can also request explicit grid sizes in the prompt, such as `9x9` or `10x10`. When the prompt asks for a size that stock MiniGrid does not match exactly, InfEnv synthesizes a custom scene at the requested dimensions instead of silently switching to an unrelated layout.
+
+If a requested mechanic is not representable in MiniGrid, the compiler fails clearly rather than dropping features.
 
 ## Artifacts
 
@@ -148,9 +186,50 @@ The repo recognizes the following environment variables:
 
 - `OPENAI_API_KEY`
 - `OPENAI_BASE_URL`
+- `INFENV_LLM_PROVIDER`
+- `OPENAI_TIMEOUT_SECONDS`
+- `INFENV_LLM_MODEL`
 - `INFENV_PLANNER_MODEL`
 - `INFENV_NAVIGATOR_MODEL`
+- `INFENV_PLANNER_TIMEOUT_SECONDS`
+- `INFENV_NAVIGATOR_TIMEOUT_SECONDS`
+- `INFENV_PLANNER_MAX_ATTEMPTS`
+- `INFENV_NAVIGATOR_MAX_ATTEMPTS`
+- `INFENV_NO_PROGRESS`
 - `UV_CACHE_DIR`
 - `SDL_VIDEODRIVER`
 
-For local runs inside Codex, `UV_CACHE_DIR=.uv-cache` keeps uv cache writes inside the workspace.
+## RL Demo
+
+Want to train a separate RL agent on InfEnv environments? See [`scripts/sb3_train_demo.py`](scripts/sb3_train_demo.py) for a small SB3 PPO example, and [`scripts/run_sb3_rollout.py`](scripts/run_sb3_rollout.py) for running a trained checkpoint back through InfEnv.
+
+Example:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/sb3_train_demo.py \
+  --prompt "Create 8x8 environment with a lava crossing where the agent must cross safely and reach the goal." \
+  --seeds 0 1 2 3 4 \
+  --timesteps 1000000 \
+  --save-dir outputs/sb3_demo
+```
+
+Render the trained policy back through the saved environment spec:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/run_sb3_rollout.py \
+  --resolved-env-spec outputs/sb3_demo/compiled_specs/seed_0/resolved_env_spec.json \
+  --sb3-model outputs/sb3_demo/model.zip \
+  --render-live \
+  --save-dir outputs/sb3_run
+```
+
+Or generate the environment from a prompt and run the trained policy in one command:
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/run_sb3_rollout.py \
+  --prompt "Create 8x8 environment with a lava crossing where the agent must cross safely and reach the goal." \
+  --llm-provider mock \
+  --sb3-model outputs/sb3_demo/model.zip \
+  --render-live \
+  --save-dir outputs/sb3_run
+```
