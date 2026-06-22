@@ -10,7 +10,6 @@ from concurrent.futures import as_completed
 from datetime import datetime
 from pathlib import Path
 from statistics import fmean
-from threading import Lock
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,8 +22,7 @@ from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
 from infenv.planner import make_planner
 from infenv.policy_factory import make_policy
-from infenv.progress import status
-from infenv.progress import track
+from infenv.progress import BatchProgressDisplay
 from infenv.prompt_suite import PromptCase
 from infenv.prompt_suite import load_prompt_cases
 from infenv.prompt_suite import prompt_suite_path
@@ -144,43 +142,19 @@ def run_batch(
     job_specs = [(prompt_case, seed) for prompt_case in prompt_cases for seed in seeds]
     worker_count = min(jobs, len(job_specs)) if job_specs else 1
     runs: list[BatchRunResult | None] = [None] * len(job_specs)
-    child_no_progress = no_progress or worker_count > 1
-    event_lock = Lock()
-    if worker_count <= 1:
-        for index, (prompt_case, seed) in enumerate(
-            track(
-                job_specs,
-                total=len(job_specs),
-                desc="batch",
-                disable=no_progress,
-            )
-        ):
-            runs[index] = _evaluate_run(
-                prompt_case=prompt_case,
-                seed=seed,
-                runs_dir=runs_dir,
-                policy_name=policy_name,
-                obs_mode=obs_mode,
-                max_steps=max_steps,
-                llm_provider=llm_provider,
-                model=model,
-                save_frames=save_frames,
-                no_progress=child_no_progress,
-                event_callback=_make_batch_event_callback(
-                    prompt_case.name,
-                    seed,
-                    max_steps=max_steps,
-                    disable=no_progress,
-                    lock=event_lock,
-                )
-                if worker_count > 1 and not no_progress
-                else None,
-            )
-    else:
-        with ThreadPoolExecutor(max_workers=worker_count) as executor:
-            future_to_index = {
-                executor.submit(
-                    _evaluate_run,
+    child_no_progress = True
+    progress = BatchProgressDisplay(
+        total_jobs=len(job_specs),
+        max_steps=max_steps,
+        disable=no_progress,
+    )
+    try:
+        for index, (prompt_case, seed) in enumerate(job_specs):
+            progress.register_job(index, f"{prompt_case.name} seed={seed}")
+
+        if worker_count <= 1:
+            for index, (prompt_case, seed) in enumerate(job_specs):
+                runs[index] = _evaluate_run(
                     prompt_case=prompt_case,
                     seed=seed,
                     runs_dir=runs_dir,
@@ -191,31 +165,35 @@ def run_batch(
                     model=model,
                     save_frames=save_frames,
                     no_progress=child_no_progress,
-                    event_callback=_make_batch_event_callback(
-                        prompt_case.name,
-                        seed,
-                        max_steps=max_steps,
-                        disable=no_progress,
-                        lock=event_lock,
-                    )
-                    if not no_progress
-                    else None,
-                ): index
-                for index, (prompt_case, seed) in enumerate(job_specs)
-            }
-            for future in track(
-                as_completed(future_to_index),
-                total=len(future_to_index),
-                desc=f"batch ({worker_count} jobs)",
-                disable=no_progress,
-            ):
-                index = future_to_index[future]
-                run = future.result()
-                runs[index] = run
-                status(
-                    _format_batch_run_status(index + 1, len(job_specs), run),
-                    disable=no_progress,
+                    event_callback=progress.callback_for(index) if not no_progress else None,
                 )
+                progress.finish_job(_format_batch_run_status(index + 1, len(job_specs), runs[index]))
+        else:
+            with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                future_to_index = {
+                    executor.submit(
+                        _evaluate_run,
+                        prompt_case=prompt_case,
+                        seed=seed,
+                        runs_dir=runs_dir,
+                        policy_name=policy_name,
+                        obs_mode=obs_mode,
+                        max_steps=max_steps,
+                        llm_provider=llm_provider,
+                        model=model,
+                        save_frames=save_frames,
+                        no_progress=child_no_progress,
+                        event_callback=progress.callback_for(index) if not no_progress else None,
+                    ): index
+                    for index, (prompt_case, seed) in enumerate(job_specs)
+                }
+                for future in as_completed(future_to_index):
+                    index = future_to_index[future]
+                    run = future.result()
+                    runs[index] = run
+                    progress.finish_job(_format_batch_run_status(index + 1, len(job_specs), run))
+    finally:
+        progress.close()
 
     finalized_runs = [run for run in runs if run is not None]
     metrics = _compute_metrics(prompt_cases, finalized_runs)
@@ -569,76 +547,3 @@ def _format_batch_run_status(index: int, total: int, result: BatchRunResult) -> 
         f"[{index}/{total}] {result.name} seed={result.seed} "
         f"{state} template={template} env={env_id} steps={result.steps} reward={reward}"
     )
-
-
-def _make_batch_event_callback(
-    name: str,
-    seed: int,
-    *,
-    max_steps: int,
-    disable: bool,
-    lock: Lock,
-):
-    label = f"{name} seed={seed}"
-    last_step = -1
-
-    def emit(message: str) -> None:
-        with lock:
-            status(f"[{label}] {message}", disable=disable)
-
-    def callback(event: dict[str, object]) -> None:
-        nonlocal last_step
-        event_type = event.get("type")
-        if event_type == "planner_started":
-            emit("planning")
-            return
-        if event_type == "planner_finished":
-            template = event.get("template") or "unknown"
-            env_id = event.get("env_id") or "unknown"
-            emit(f"planned template={template} env={env_id}")
-            return
-        if event_type == "planner_failed":
-            emit(f"planner failed: {event.get('error')}")
-            return
-        if event_type == "navigator_started":
-            env_id = event.get("env_id") or "unknown"
-            emit(f"navigating env={env_id}")
-            return
-        if event_type == "step_finished":
-            step_value = event.get("step", -1)
-            reward_value = event.get("reward", 0.0)
-            step = int(step_value) if isinstance(step_value, (int, float, str)) else -1
-            terminated = bool(event.get("terminated"))
-            truncated = bool(event.get("truncated"))
-            if step != 0 and (step + 1) % 10 != 0 and not terminated and not truncated:
-                return
-            if step <= last_step and not terminated and not truncated:
-                return
-            last_step = step
-            action = event.get("action") or "unknown"
-            reward = (
-                float(reward_value)
-                if isinstance(reward_value, (int, float, str))
-                else 0.0
-            )
-            emit(f"step {step + 1}/{max_steps} action={action} reward={reward:.2f}")
-            return
-        if event_type == "run_failed":
-            emit(f"run failed: {event.get('error')}")
-            return
-        if event_type == "run_cancelled":
-            emit("run cancelled")
-            return
-        if event_type == "run_finished":
-            steps_value = event.get("steps", 0)
-            reward_value = event.get("total_reward", 0.0)
-            steps = int(steps_value) if isinstance(steps_value, (int, float, str)) else 0
-            reward = (
-                float(reward_value)
-                if isinstance(reward_value, (int, float, str))
-                else 0.0
-            )
-            success = bool(event.get("success"))
-            emit(f"finished steps={steps} reward={reward:.2f} success={success}")
-
-    return callback
