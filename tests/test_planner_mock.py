@@ -48,6 +48,38 @@ def test_planner_salvage_does_not_override_obstructed_maze_template() -> None:
     assert task.use_custom_layout is True
 
 
+def test_mock_environment_planner_infers_put_near_from_natural_phrasing() -> None:
+    planner = MockEnvironmentPlanner(MockLLMClient())
+
+    task = planner.plan("Create a task where the agent must put one object near another object.", seed=4)
+
+    assert task.template == "put_near"
+    assert task.goal is not None
+    assert task.goal.kind == "put_near"
+
+
+def test_mock_environment_planner_infers_put_near_from_next_to_phrasing() -> None:
+    planner = MockEnvironmentPlanner(MockLLMClient())
+
+    task = planner.plan("Create a task where the agent should place one item next to another.", seed=4)
+
+    assert task.template == "put_near"
+    assert task.goal is not None
+    assert task.goal.kind == "put_near"
+
+
+def test_mock_environment_planner_keeps_goto_and_fetch_natural_phrasing() -> None:
+    planner = MockEnvironmentPlanner(MockLLMClient())
+
+    goto_object = planner.plan("Create a scene where the agent must approach the object.", seed=1)
+    goto_door = planner.plan("Create a scene where the agent must approach the door.", seed=1)
+    fetch = planner.plan("Create a room with several objects. The agent should pick up the requested item.", seed=1)
+
+    assert goto_object.template == "goto_object"
+    assert goto_door.template == "goto_door"
+    assert fetch.template == "fetch"
+
+
 class ProsePlannerLLM:
     def complete_json_raw(self, *, system: str, prompt: str, schema: dict[str, object]) -> str:
         del system, prompt, schema
