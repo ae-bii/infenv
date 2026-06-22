@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import importlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -111,7 +114,7 @@ def test_explicit_cli_commands_bypass_command_parser(monkeypatch, tmp_path: Path
         }
 
     monkeypatch.setattr("infenv.cli.parse_command", exploding_parse_command)
-    monkeypatch.setattr("infenv.cli.AgentHarness.run", fake_agent_run)
+    monkeypatch.setattr("infenv.agent_loop.AgentHarness.run", fake_agent_run)
     monkeypatch.setattr(
         "infenv.cli._plan_task",
         lambda prompt, **kwargs: FakePlanner().plan(prompt, seed=kwargs["seed"]),
@@ -269,6 +272,40 @@ def test_tui_command_exists(capsys) -> None:
 
     assert exit_code == 0
     assert "Launch the full-screen interactive harness." in output
+
+
+def test_run_command_help_is_generic(capsys) -> None:
+    exit_code = main(["run", "--help"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "sb3" not in output.lower()
+
+
+def test_cli_import_does_not_import_pygame() -> None:
+    sys.modules.pop("pygame", None)
+    sys.modules.pop("infenv.cli", None)
+
+    importlib.import_module("infenv.cli")
+
+    assert "pygame" not in sys.modules
+
+
+def test_runtime_import_suppresses_pygame_warning() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from infenv.runtime import MiniGridRuntime; print('ok')",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "pkg_resources is deprecated as an API" not in result.stderr
+    assert result.stdout.strip() == "ok"
 
 
 def test_generate_batch_command_exists(capsys) -> None:

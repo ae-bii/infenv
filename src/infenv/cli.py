@@ -11,14 +11,10 @@ from typing import Literal
 import cyclopts
 from cyclopts import Parameter
 
-from infenv.agent_loop import AgentHarness
 from infenv.artifacts import save_frame, write_json, write_text
-from infenv.batch import BatchPolicyName
-from infenv.batch import render_summary_table, run_batch
 from infenv.catalog import TEMPLATE_CATALOG, get_template, list_env_ids, list_templates
 from infenv.command_parser import parse_command
 from infenv.compiler import compile_task
-from infenv.generate_batch import run_generate_batch
 from infenv.llm import default_navigator_model
 from infenv.llm import default_planner_model
 from infenv.llm import make_llm_client
@@ -26,12 +22,18 @@ from infenv.planner import make_planner
 from infenv.policy_factory import make_policy
 from infenv.policies.replay_policy import ReplayPolicy
 from infenv.runner import PolicyRunner
-from infenv.runtime import MiniGridRuntime
 from infenv.specs import AgentRunConfig, ResolvedEnvSpec, TaskSpec
-from infenv.tui import run_tui
-from infenv.validate_agent import validate_agent_run
 
 app = cyclopts.App(help="LLM-first text-to-MiniGrid environment harness.")
+
+BatchPolicyName = Literal[
+    "llm",
+    "mock",
+    "random",
+    "pixel_stub",
+    "vision_stub",
+    "controller_stub",
+]
 
 
 @app.command
@@ -48,6 +50,8 @@ def agent(
     no_progress: bool = False,
 ) -> int:
     """Run the full planner -> env -> navigator harness."""
+
+    from infenv.agent_loop import AgentHarness
 
     planner_model = planner_model or default_planner_model()
     navigator_model = navigator_model or default_navigator_model()
@@ -133,6 +137,8 @@ def generate(
 ) -> int:
     """Generate environment artifacts without running navigation."""
 
+    from infenv.runtime import MiniGridRuntime
+
     planner_model = planner_model or default_planner_model()
     normalized_prompt = _normalize_env_prompt(prompt)
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -163,6 +169,8 @@ def generate(
 def tui() -> int:
     """Launch the full-screen interactive harness."""
 
+    from infenv.tui import run_tui
+
     return run_tui()
 
 
@@ -186,10 +194,13 @@ def run(
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     max_steps: int = 200,
     trace: Path | None = None,
+    render_live: bool = False,
     save_frames: bool = True,
     no_progress: bool = False,
 ) -> int:
     """Run a policy against an existing MiniGrid environment spec."""
+
+    from infenv.runtime import MiniGridRuntime
 
     model = model or default_navigator_model()
     resolved = _load_resolved_env_spec(resolved_env_spec, env_id=env_id)
@@ -207,6 +218,7 @@ def run(
     write_json(save_dir / "resolved_env_spec.json", resolved)
 
     env = MiniGridRuntime(resolved, obs_mode=obs_mode)
+    viewer = None
     try:
         policy_obj = make_policy(
             policy,
@@ -215,6 +227,10 @@ def run(
             model=model,
             trace_path=trace,
         )
+        if render_live:
+            from infenv.live_viewer import PygameFrameViewer
+
+            viewer = PygameFrameViewer(window_title=f"InfEnv Run - {policy}")
         runner = PolicyRunner(
             env,
             policy_obj,
@@ -222,9 +238,12 @@ def run(
             save_dir=save_dir,
             save_frames=save_frames,
             show_progress=not no_progress,
+            frame_callback=viewer.show if viewer is not None else None,
         )
         result = runner.run()
     finally:
+        if viewer is not None:
+            viewer.close()
         env.close()
 
     print(f"policy: {policy}")
@@ -245,6 +264,8 @@ def replay(
     no_progress: bool = False,
 ) -> int:
     """Replay a saved trace against a saved environment spec."""
+
+    from infenv.runtime import MiniGridRuntime
 
     resolved = _load_resolved_env_spec(resolved_env_spec)
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -285,10 +306,13 @@ def batch(
     model: str | None = None,
     obs_mode: Literal["text", "symbolic", "rgb", "multimodal"] = "text",
     max_steps: int = 200,
-    save_frames: bool = False,
+    save_frames: bool = True,
+    jobs: int = 1,
     no_progress: bool = False,
 ) -> int:
     """Run a batch of prompt/seed combinations."""
+
+    from infenv.batch import render_summary_table, run_batch
 
     model = model or default_planner_model()
     result = run_batch(
@@ -301,6 +325,7 @@ def batch(
         llm_provider=llm_provider,
         model=model,
         save_frames=save_frames,
+        jobs=jobs,
         no_progress=no_progress,
     )
     print(render_summary_table(result))
@@ -317,6 +342,8 @@ def generate_batch(
     no_progress: bool = False,
 ) -> int:
     """Generate a batch of environment specs without running policies."""
+
+    from infenv.generate_batch import run_generate_batch
 
     model = model or default_planner_model()
     result = run_generate_batch(
@@ -363,6 +390,8 @@ def validate_agent_command(
     no_progress: bool = False,
 ) -> int:
     """Validate the harness on a small offline or OpenAI-backed smoke run."""
+
+    from infenv.validate_agent import validate_agent_run
 
     report = validate_agent_run(
         prompt=prompt,
@@ -464,5 +493,6 @@ def _run_command_text(
             f"--llm-provider {llm_provider} --model {model}\n"
         )
     return (
-        f"run --env-id {env_id} --policy {policy} --llm-provider {llm_provider} --model {model}\n"
+        f"run --env-id {env_id} --policy {policy} --llm-provider {llm_provider} "
+        f"--model {model}\n"
     )

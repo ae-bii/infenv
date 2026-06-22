@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from minigrid.core.grid import Grid
-from minigrid.core.mission import MissionSpace
-from minigrid.core.world_object import Ball
-from minigrid.core.world_object import Box
-from minigrid.core.world_object import Door
-from minigrid.core.world_object import Goal
-from minigrid.core.world_object import Key
-from minigrid.core.world_object import Lava
-from minigrid.core.world_object import Wall
-from minigrid.minigrid_env import MiniGridEnv
-
+from infenv.pygame_compat import suppress_pygame_pkg_resources_warning
 from infenv.specs import CustomSceneSpec
 from infenv.specs import SceneObjectSpec
+
+with suppress_pygame_pkg_resources_warning():  # pragma: no cover - import side effect only.
+    from minigrid.core.grid import Grid
+    from minigrid.core.mission import MissionSpace
+    from minigrid.core.world_object import Ball
+    from minigrid.core.world_object import Box
+    from minigrid.core.world_object import Door
+    from minigrid.core.world_object import Goal
+    from minigrid.core.world_object import Key
+    from minigrid.core.world_object import Lava
+    from minigrid.core.world_object import Wall
+    from minigrid.minigrid_env import MiniGridEnv
 
 
 class SynthMiniGridEnv(MiniGridEnv):

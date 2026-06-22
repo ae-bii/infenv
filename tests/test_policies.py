@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib
+import sys
 from pathlib import Path
 
 from infenv.policies.mock_navigator import MockNavigatorPolicy
@@ -40,3 +42,12 @@ def test_replay_policy(tmp_path: Path) -> None:
     assert replay.act(None) == "left"
     assert replay.act(None) == "pickup"
     assert replay.act(None) == "done"
+
+
+def test_policy_factory_does_not_import_pygame_eagerly() -> None:
+    sys.modules.pop("pygame", None)
+    sys.modules.pop("infenv.policy_factory", None)
+
+    importlib.import_module("infenv.policy_factory")
+
+    assert "pygame" not in sys.modules

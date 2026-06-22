@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import importlib
 from threading import Event
 from typing import Any
 
 import numpy as np
+
+from infenv.pygame_compat import import_pygame
 
 
 KEYBOARD_MAP = {
@@ -46,7 +47,7 @@ class PygameKeyboardPolicy:
         self.fps = fps
         self.scale = max(1, int(scale))
         self.cancel_event = cancel_event or Event()
-        self._pygame = importlib.import_module("pygame")
+        self._pygame = import_pygame()
         self._screen = None
         self._font = None
         self._clock = self._pygame.time.Clock()

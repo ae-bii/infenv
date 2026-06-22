@@ -40,6 +40,7 @@ class PolicyRunner:
         show_progress: bool = True,
         event_callback: Callable[[dict[str, Any]], None] | None = None,
         cancel_event: Event | None = None,
+        frame_callback: Callable[[Any, dict[str, Any]], None] | None = None,
     ):
         self.env = env
         self.policy = policy
@@ -49,6 +50,7 @@ class PolicyRunner:
         self.show_progress = show_progress
         self.event_callback = event_callback
         self.cancel_event = cancel_event
+        self.frame_callback = frame_callback
 
     def run(self) -> dict[str, Any]:
         if self.save_dir is not None:
@@ -97,6 +99,11 @@ class PolicyRunner:
                 preview_path = self.save_dir / "preview.png"
                 save_frame(preview_path, frame)
                 preview_saved = True
+                self._emit_frame(frame, info)
+        elif self.frame_callback is not None:
+            frame = self.env.render()
+            if frame is not None:
+                self._emit_frame(frame, info)
 
         try:
             for step in track(
@@ -160,6 +167,11 @@ class PolicyRunner:
                         frame_path = self.save_dir / "frames" / f"{step:06d}.png"
                         save_frame(frame_path, frame)
                         saved_frame_paths.append(frame_path)
+                        self._emit_frame(frame, info)
+                elif self.frame_callback is not None:
+                    frame = self.env.render()
+                    if frame is not None:
+                        self._emit_frame(frame, info)
 
                 trace.append(
                     step_record := {
@@ -318,6 +330,11 @@ class PolicyRunner:
         if self.event_callback is None:
             return
         self.event_callback(event)
+
+    def _emit_frame(self, frame: Any, info: dict[str, Any]) -> None:
+        if self.frame_callback is None:
+            return
+        self.frame_callback(frame, info)
 
     def _close_policy(self) -> None:
         close = getattr(self.policy, "close", None)

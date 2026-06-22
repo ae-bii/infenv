@@ -5,19 +5,21 @@ from __future__ import annotations
 from typing import Any
 
 import gymnasium as gym
-import minigrid  # noqa: F401
-
 from infenv.actions import normalize_action
-from infenv.custom_env import SynthMiniGridEnv
+from infenv.pygame_compat import suppress_pygame_pkg_resources_warning
 from infenv.specs import ResolvedEnvSpec
 
+with suppress_pygame_pkg_resources_warning():  # pragma: no cover - import side effect only.
+    from infenv.custom_env import SynthMiniGridEnv
+
 try:  # pragma: no cover - the import is exercised in integration tests when available.
-    from minigrid.wrappers import (
-        FullyObsWrapper,
-        ImgObsWrapper,
-        RGBImgObsWrapper,
-        RGBImgPartialObsWrapper,
-    )
+    with suppress_pygame_pkg_resources_warning():
+        from minigrid.wrappers import (
+            FullyObsWrapper,
+            ImgObsWrapper,
+            RGBImgObsWrapper,
+            RGBImgPartialObsWrapper,
+        )
 except ModuleNotFoundError as exc:  # pragma: no cover
     raise RuntimeError("minigrid package is missing. Run: uv sync") from exc
 

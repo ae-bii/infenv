@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from threading import Event
 from typing import Literal
 
 from infenv.llm import make_llm_client
-from infenv.policies.keyboard_policy import PygameKeyboardPolicy
 from infenv.policies.llm_navigator import LLMNavigatorPolicy
 from infenv.policies.mock_navigator import MockNavigatorPolicy
 from infenv.policies.pixel_policy import PixelStubPolicy
@@ -36,7 +36,10 @@ def make_policy(
             return MockNavigatorPolicy()
         return LLMNavigatorPolicy(make_llm_client(llm_provider, model, role="navigator"))
     if policy == "keyboard":
-        return PygameKeyboardPolicy(env, cancel_event=cancel_event)
+        keyboard_policy_cls = importlib.import_module(
+            "infenv.policies.keyboard_policy"
+        ).PygameKeyboardPolicy
+        return keyboard_policy_cls(env, cancel_event=cancel_event)
     if policy == "vision_stub":
         return VisionStubPolicy()
     if policy in {"pixel_stub", "controller_stub"}:
