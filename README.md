@@ -44,7 +44,7 @@ MiniGrid is the game engine. InfEnv supplies the agent harness around it.
 ## Install
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv sync --extra llm,rl
+uv sync --extra llm,rl
 ```
 
 ## Quick Start
@@ -52,19 +52,19 @@ UV_CACHE_DIR=.uv-cache uv sync --extra llm,rl
 Show the CLI command guide:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv --help
+uv run python -m infenv --help
 ```
 
 Launch the interactive TUI explicitly:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv tui
+uv run python -m infenv tui
 ```
 
 Offline mock mode is intended for smoke tests and reviewer demos. It exercises the harness without making real LLM API calls:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
+uv run python -m infenv agent \
   --prompt "make a door key task with a locked red door, a red key, and a goal behind the door. Navigate to the goal." \
   --llm-provider mock \
   --save-dir outputs/mock_demo \
@@ -74,7 +74,7 @@ UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
 OpenAI mode is the real LLM-backed path. It uses the configured OpenAI-compatible endpoint and fails fast if `OPENAI_API_KEY` is missing:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
+uv run python -m infenv agent \
   --prompt "make a door key task with a locked red door, a red key, and a goal behind the door. Navigate to the goal." \
   --save-dir outputs/llm_demo
 ```
@@ -123,7 +123,7 @@ Dev commands:
 ## Reviewer Demo
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python scripts/reviewer_demo.py --llm-provider mock --no-progress
+uv run python scripts/reviewer_demo.py --llm-provider mock --no-progress
 ```
 
 This runs a small set of representative tasks, including a direct MiniGrid environment ID, and writes artifacts under `outputs/reviewer_demo/`.
@@ -140,7 +140,7 @@ Typical TUI flow:
 Keyboard play example:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv run \
+uv run python -m infenv run \
   --env-id MiniGrid-FourRooms-v0 \
   --policy keyboard \
   --save-dir outputs/fourrooms_keyboard
@@ -149,7 +149,7 @@ UV_CACHE_DIR=.uv-cache uv run python -m infenv run \
 Batch generation example:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run python -m infenv generate-batch \
+uv run python -m infenv generate-batch \
   --prompts prompts/challenge_prompts.yaml \
   --seeds 0 1 2 \
   --llm-provider mock \
@@ -200,9 +200,9 @@ Each harness run writes a compact artifact bundle:
 ## Development
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run pytest
-UV_CACHE_DIR=.uv-cache uv run python -m infenv --help
-UV_CACHE_DIR=.uv-cache uv run python -m infenv batch \
+uv run pytest
+uv run python -m infenv --help
+uv run python -m infenv batch \
   --prompts prompts/challenge_prompts.yaml \
   --seeds 0 1 2 \
   --policy llm \
@@ -236,7 +236,7 @@ Want to train a separate RL agent on InfEnv environments? See [`scripts/sb3_trai
 Example:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/sb3_train_demo.py \
+uv run --extra rl python scripts/sb3_train_demo.py \
   --prompt "Create 8x8 environment with a lava crossing where the agent must cross safely and reach the goal." \
   --seeds 0 1 2 3 4 \
   --timesteps 1000000 \
@@ -246,7 +246,7 @@ UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/sb3_train_demo.py \
 Render the trained policy back through the saved environment spec:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/run_sb3_rollout.py \
+uv run --extra rl python scripts/run_sb3_rollout.py \
   --resolved-env-spec outputs/sb3_demo/compiled_specs/seed_0/resolved_env_spec.json \
   --sb3-model outputs/sb3_demo/model.zip \
   --render-live \
@@ -256,7 +256,7 @@ UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/run_sb3_rollout.py \
 Or generate the environment from a prompt and run the trained policy in one command:
 
 ```bash
-UV_CACHE_DIR=.uv-cache uv run --extra rl python scripts/run_sb3_rollout.py \
+uv run --extra rl python scripts/run_sb3_rollout.py \
   --prompt "Create 8x8 environment with a lava crossing where the agent must cross safely and reach the goal." \
   --llm-provider mock \
   --sb3-model outputs/sb3_demo/model.zip \
