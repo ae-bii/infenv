@@ -840,7 +840,6 @@ def _salvage_navigation_macro(
     if failure.raw_response is None:
         return None
 
-    raw_text = failure.raw_response.strip()
     action_like = _salvage_navigation_action(failure)
     if action_like is not None:
         return NavigatorMacroResponse(

@@ -1,6 +1,0 @@
-numpy
-pygame
-pydantic
-pyyaml
-rich
-pytest

@@ -171,10 +171,7 @@ def _normalize_task(
         updates["height"] = requested_height
         updates["size"] = requested_width if requested_width == requested_height else None
     normalized_template = updates.get("template", task.template)
-    if (
-        normalized_template == "put_near"
-        and (task.goal is None or task.goal.kind == "freeform")
-    ):
+    if normalized_template == "put_near" and (task.goal is None or task.goal.kind == "freeform"):
         updates["goal"] = GoalSpec(
             kind="put_near",
             target="object placement",
@@ -225,7 +222,11 @@ def _salvage_task_spec(
         "object_types": _extract_object_types(command.lower()),
         "features": _infer_scene_features(command),
         "goal": (
-            {"kind": "put_near", "target": "object placement", "text": "Put one object near another object."}
+            {
+                "kind": "put_near",
+                "target": "object placement",
+                "text": "Put one object near another object.",
+            }
             if template == "put_near"
             else {"kind": "freeform", "text": command}
         ),

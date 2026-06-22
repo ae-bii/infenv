@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 from typing import Annotated
 from typing import Literal
@@ -12,7 +10,7 @@ import cyclopts
 from cyclopts import Parameter
 
 from infenv.artifacts import save_frame, write_json, write_text
-from infenv.catalog import TEMPLATE_CATALOG, get_template, list_env_ids, list_templates
+from infenv.catalog import TEMPLATE_CATALOG, list_env_ids, list_templates
 from infenv.command_parser import parse_command
 from infenv.compiler import compile_task
 from infenv.llm import default_navigator_model
@@ -493,6 +491,5 @@ def _run_command_text(
             f"--llm-provider {llm_provider} --model {model}\n"
         )
     return (
-        f"run --env-id {env_id} --policy {policy} --llm-provider {llm_provider} "
-        f"--model {model}\n"
+        f"run --env-id {env_id} --policy {policy} --llm-provider {llm_provider} --model {model}\n"
     )

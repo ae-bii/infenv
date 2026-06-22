@@ -45,7 +45,7 @@ def test_run_sb3_rollout_with_fake_sb3(tmp_path: Path) -> None:
             del path
             return FakeModel()
 
-    fake_sb3.PPO = FakePPO
+    setattr(fake_sb3, "PPO", FakePPO)
     original = sys.modules.get("stable_baselines3")
     sys.modules["stable_baselines3"] = fake_sb3
     try:

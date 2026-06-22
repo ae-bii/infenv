@@ -95,7 +95,7 @@ def run_rollout(argv: list[str] | None = None) -> int:
             viewer.close()
         env.close()
 
-    print(f"policy: sb3-rollout")
+    print("policy: sb3-rollout")
     print(f"env: {result['env_id']}")
     print(f"steps: {result['steps']}")
     print(f"trace: {args.save_dir / 'trace.json'}")

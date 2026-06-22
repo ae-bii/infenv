@@ -5,12 +5,15 @@ build/
 dist/
 wheels/
 *.egg-info
+.DS_Store
 
 # Virtual environments
 .venv
 
 # Local tooling caches
 .uv-cache/
+.pytest_cache/
+.ruff_cache/
 
 # Local environment files
 .env

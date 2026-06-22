@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +24,6 @@ from infenv.policy_factory import make_policy
 from infenv.progress import BatchProgressDisplay
 from infenv.prompt_suite import PromptCase
 from infenv.prompt_suite import load_prompt_cases
-from infenv.prompt_suite import prompt_suite_path
 from infenv.runtime import MiniGridRuntime
 from infenv.runner import PolicyRunner
 from infenv.specs import AgentRunConfig, ResolvedEnvSpec, TaskSpec
@@ -154,7 +152,7 @@ def run_batch(
 
         if worker_count <= 1:
             for index, (prompt_case, seed) in enumerate(job_specs):
-                runs[index] = _evaluate_run(
+                result = _evaluate_run(
                     prompt_case=prompt_case,
                     seed=seed,
                     runs_dir=runs_dir,
@@ -167,7 +165,8 @@ def run_batch(
                     no_progress=child_no_progress,
                     event_callback=progress.callback_for(index) if not no_progress else None,
                 )
-                progress.finish_job(_format_batch_run_status(index + 1, len(job_specs), runs[index]))
+                runs[index] = result
+                progress.finish_job(_format_batch_run_status(index + 1, len(job_specs), result))
         else:
             with ThreadPoolExecutor(max_workers=worker_count) as executor:
                 future_to_index = {
@@ -519,7 +518,7 @@ def _detect_failure_stage(run_dir: Path) -> str:
 def _write_case_artifacts(run_dir: Path, result: BatchRunResult) -> None:
     write_json(run_dir / "case_result.json", result)
     lines = [
-        f"# Case Summary",
+        "# Case Summary",
         "",
         f"- name: {result.name}",
         f"- prompt: {result.prompt}",

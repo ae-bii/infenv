@@ -203,9 +203,8 @@ def _validate_prompt_intent(resolved: ResolvedEnvSpec) -> ValidationCheck:
         )
 
     # Allow custom layouts when explicit dimensions may force a stock miss.
-    if (
-        actual_template == "custom"
-        and (requested_width is not None or requested_height is not None)
+    if actual_template == "custom" and (
+        requested_width is not None or requested_height is not None
     ):
         return ValidationCheck(
             name="prompt_intent_preserved",

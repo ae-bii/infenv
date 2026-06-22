@@ -29,6 +29,8 @@ packages = ["src/infenv"]
 [dependency-groups]
 dev = [
     "pytest",
+    "ruff>=0.15.18",
+    "ty>=0.0.51",
 ]
 
 [project.optional-dependencies]

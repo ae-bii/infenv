@@ -914,10 +914,7 @@ def _infer_scene_features(command: str) -> list[str]:
         )
     ):
         add("maze")
-    if (
-        "fetch" in text
-        or _looks_like_fetch(text)
-    ):
+    if "fetch" in text or _looks_like_fetch(text):
         add("fetch")
     if _looks_like_put_near(text):
         add("put_near")

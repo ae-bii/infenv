@@ -16,7 +16,6 @@ try:  # pragma: no cover - the import is exercised in integration tests when ava
     with suppress_pygame_pkg_resources_warning():
         from minigrid.wrappers import (
             FullyObsWrapper,
-            ImgObsWrapper,
             RGBImgObsWrapper,
             RGBImgPartialObsWrapper,
         )

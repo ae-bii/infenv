@@ -141,19 +141,23 @@ class BatchProgressDisplay:
                 return
             if event_type == "step_finished":
                 step_value = event.get("step", -1)
-                try:
-                    step = int(step_value)
-                except (TypeError, ValueError):
-                    step = -1
+                step = -1
+                if isinstance(step_value, str | int | float):
+                    try:
+                        step = int(step_value)
+                    except ValueError:
+                        step = -1
                 target = min(max(step + 1, 0), self._max_steps)
                 if target > bar.n:
                     bar.update(target - bar.n)
                 action = str(event.get("action") or "unknown")
                 reward_value = event.get("reward", 0.0)
-                try:
-                    reward = float(reward_value)
-                except (TypeError, ValueError):
-                    reward = 0.0
+                reward = 0.0
+                if isinstance(reward_value, str | int | float):
+                    try:
+                        reward = float(reward_value)
+                    except ValueError:
+                        reward = 0.0
                 bar.set_description_str(f"[{label}] step {target}/{self._max_steps}")
                 bar.set_postfix_str(f"{action} r={reward:.2f}")
                 bar.refresh()
@@ -172,14 +176,18 @@ class BatchProgressDisplay:
                 steps_value = event.get("steps", 0)
                 reward_value = event.get("total_reward", 0.0)
                 success = bool(event.get("success"))
-                try:
-                    steps = int(steps_value)
-                except (TypeError, ValueError):
-                    steps = bar.n
-                try:
-                    reward = float(reward_value)
-                except (TypeError, ValueError):
-                    reward = 0.0
+                steps = bar.n
+                if isinstance(steps_value, str | int | float):
+                    try:
+                        steps = int(steps_value)
+                    except ValueError:
+                        steps = bar.n
+                reward = 0.0
+                if isinstance(reward_value, str | int | float):
+                    try:
+                        reward = float(reward_value)
+                    except ValueError:
+                        reward = 0.0
                 target = min(max(steps, bar.n), self._max_steps)
                 if target > bar.n:
                     bar.update(target - bar.n)

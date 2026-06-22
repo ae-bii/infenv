@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from typing import Literal
+from typing import Literal, Protocol, cast
 
 from infenv.catalog import get_template
 from infenv.catalog import normalize_template_name
@@ -15,7 +14,13 @@ from infenv.specs import ResolvedEnvSpec
 from infenv.specs import SceneObjectSpec
 from infenv.specs import TaskSpec
 
-CustomSceneBuilder = Callable[[int, int, TaskSpec], CustomSceneSpec]
+SceneObjectType = Literal["wall", "goal", "lava", "key", "door", "ball", "box"]
+
+
+class CustomSceneBuilder(Protocol):
+    def __call__(self, *, width: int, height: int, task: TaskSpec) -> CustomSceneSpec: ...
+
+
 CUSTOM_SINGLE_SCENE_BUILDERS: dict[str, CustomSceneBuilder] = {}
 CUSTOM_COMPOSED_SCENE_BUILDERS: dict[frozenset[str], CustomSceneBuilder] = {}
 
@@ -697,7 +702,7 @@ def _build_fetch_scene(*, width: int, height: int, task: TaskSpec) -> CustomScen
         occupied.add((x, y))
         objects.append(
             SceneObjectSpec(
-                type=scene_type,
+                type=cast(SceneObjectType, scene_type),
                 x=x,
                 y=y,
                 color=task.colors[(index + 1) % len(task.colors)] if task.colors else None,
@@ -1065,12 +1070,12 @@ def _sequence_goal(text: str, steps: list[GoalSpec]) -> GoalSpec:
     return GoalSpec(kind="sequence", text=text, steps=steps)
 
 
-def _fetch_target_object_type(task: TaskSpec) -> str:
+def _fetch_target_object_type(task: TaskSpec) -> SceneObjectType:
     for object_type in task.object_types:
         if object_type in {"goal", "lava", "water", "bridge", "moving_obstacle", "distractor"}:
             continue
         if object_type in {"key", "ball", "box"}:
-            return object_type
+            return cast(SceneObjectType, object_type)
     return "ball"
 
 
