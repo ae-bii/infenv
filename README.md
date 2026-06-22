@@ -20,6 +20,27 @@ prompt -> LLM planner -> TaskSpec -> MiniGrid env -> LLM navigator -> trace/fram
 
 MiniGrid is the game engine. InfEnv supplies the agent harness around it.
 
+## Features
+
+- Text-to-environment flow: prompt -> planner -> structured `TaskSpec` -> playable MiniGrid environment.
+- LLM-driven navigation with run artifacts including traces, frames, summaries, and rendered previews.
+- Interactive TUI plus scriptable CLI commands for generate, run, replay, and batch workflows.
+- Custom MiniGrid scene synthesis for prompts that do not map cleanly to a stock environment.
+- Support for explicit grid sizes such as `9x9` and `10x10`.
+- Composable custom scenes for common mechanic combinations such as door/key + lava crossing or maze + lava crossing.
+- Offline `mock` mode for smoke tests and reviewer demos.
+- Separate RL demo scripts showing how to train and roll out an external SB3 policy on InfEnv-generated environments.
+
+## Limitations
+
+- This harness is MiniGrid-first and 2D-only. I did not add MiniWorld support.
+- I did not add MiniWorld because it is a 3D environment family and I would not have had a reliable way to test prompt compilation, navigation behavior, and artifact quality there. Shipping an unverified 3D path would have been misleading.
+- The LLM-backed path was only tested with DeepSeek V4 Flash through Charm Hyper, not across multiple model providers or model families.
+- Custom scene synthesis covers common MiniGrid-representable mechanics, not arbitrary game logic. Unsupported requests fail; they are not magically converted into a valid environment.
+- The navigator is still network-bound in `openai` mode because it makes remote structured-output calls during execution.
+- Prompt understanding is heuristic plus LLM planning, not a formal parser, so unusual phrasing can still produce suboptimal environment choices.
+- RL support is demo-level integration around Gym-compatible environments and helper scripts, not a full built-in training stack inside the package.
+
 ## Install
 
 ```bash
@@ -57,6 +78,8 @@ UV_CACHE_DIR=.uv-cache uv run python -m infenv agent \
   --prompt "make a door key task with a locked red door, a red key, and a goal behind the door. Navigate to the goal." \
   --save-dir outputs/llm_demo
 ```
+
+If you just want to inspect what the example commands produce, the generated artifacts are already in the repo under `outputs/mock_demo/`, `outputs/llm_demo/`, and `outputs/batched_llm/`.
 
 The configuration used for the live LLM-backed runs in this repo was:
 
