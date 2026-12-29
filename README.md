@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > I only tested the LLM-backed paths with DeepSeek V4 Flash provided by Charm™ Hyper due to budget constraints.
 
-This branch focuses on a 2D MiniGrid harness. The earlier implementation lives on `legacy/main`.
+InfEnv builds playable 2D MiniGrid environments from text prompts and uses an LLM agent to navigate them.
 
 <table>
 <tr>
@@ -12,15 +12,13 @@ This branch focuses on a 2D MiniGrid harness. The earlier implementation lives o
 </tr>
 </table>
 
-InfEnv is an LLM-first harness for constructing and navigating playable 2D environments from text commands.
-
 The general flow is:
 
 ```text
 prompt -> LLM planner -> TaskSpec -> MiniGrid env -> LLM navigator -> trace/frames/summary
 ```
 
-MiniGrid is the game engine. InfEnv supplies the agent harness around it.
+MiniGrid runs the environment. InfEnv handles planning, navigation, and recording each run.
 
 ## Features
 

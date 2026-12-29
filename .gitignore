@@ -17,6 +17,12 @@ wheels/
 
 # Local environment files
 .env
-.env.local
+.env.*
+!.env.example
+
+# Local sessions and generated runs
+/codex_session_transcripts/
+/outputs/*
+!/outputs/.gitkeep
 
 todos.md

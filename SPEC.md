@@ -351,7 +351,7 @@ Esc/window close exits cleanly.
 
 # Phase 4: Pixel-based policy and controller-style action adapter
 
-The vision policy observes rendered frames, and outputs controller-style actions:
+The vision policy observes rendered frames and outputs controller-style actions:
 
 ```text
 move forward
